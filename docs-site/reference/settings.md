@@ -76,7 +76,7 @@ upstream JSON-RPC API, one `append` call per NZB. See [Connect RustyGet or NZBGe
 | Server password | `nzbget_password` | *(empty)* | The server's control password. Stored hidden. |
 | Category | `nzbget_category` | *(empty)* | Category to submit under; also used to locate the completed file. |
 | Completed Folder (SMB or Local Path) | `nzbget_smb_root` | *(empty)* | `smb://` URL or local/mounted path of the server's completed-downloads base. An [NFS hard mount](../features/nzbget-backend.md#recommended-mount-the-completed-folder-over-nfs) is recommended. |
-| Stream while downloading | `rustyget_stream_in_progress` | `true` | Start playback as soon as the beginning of the video is on disk when paired with a `rustyget-stream` companion service. Visible for RustyGet (`playback_backend = 1`). Resumed plays and servers without `rustyget-stream` wait for the completed file. |
+| Stream while downloading | `rustyget_stream_in_progress` | `true` | Start playback as soon as the beginning of the video is on disk when paired with a `rustyget-stream` companion service, then flip to the completed file on pause or seek once `SUCCESS` is reached. Visible for RustyGet (`playback_backend = 1`). Resumed plays and servers without `rustyget-stream` wait for the completed file. |
 | Maximum duplicate backups | `nzbget_max_backups` | `-1` | Same-release NZBs to send to the server as duplicate backups. This is the only backup control for RustyGet and NZBGet; **Enable fallback streams** does not affect it. `-1` sends every copy found (up to 50 total members), `0` sends no backups, and a positive number limits backups. Each backup costs one indexer download. |
 
 **Actions:** *Test server connection*, *Test Completed Folder*.

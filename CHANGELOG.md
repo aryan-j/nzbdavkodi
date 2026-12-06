@@ -77,6 +77,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
       while RustyGet finishes downloading and unpacking in the background, and
       a background watcher records the download ledger and any completed
       season-pack inventory once the job succeeds.
+    - Once the background job reaches `SUCCESS` and the completed video file is
+      readable in the configured completed folder (`nzbget_smb_root`), pausing
+      or seeking automatically flips Kodi onto the local/SMB file at that
+      position (preserving pause state) so full seeking and chapters become
+      available without stopping playback first.
     - When using HTTPS, status probes and direct streams stay on TLS instead of
       downgrading to plaintext HTTP. When `rustyget-stream` is unavailable, when
       **NZBGet** is chosen instead, or when resuming a playback with a saved

@@ -93,7 +93,7 @@ With NZBGet, the add-on sends the same copies one call at a time and the dialog 
 
 ![Download dialog with NZBGet: nine NZBs sent one at a time, then progress](../images/download-nzbget.gif)
 
-With **RustyGet** chosen and **Stream while downloading** enabled, if the server also runs a `rustyget-stream` companion service, playback starts as soon as the leading video data is on disk while RustyGet finishes in the background. Without `rustyget-stream` (or with **NZBGet** chosen, or when resuming from a saved position), the add-on waits for downloading and processing to finish, then plays the completed video. Neither choice uses WebDAV or the local streaming proxy. See [RustyGet and NZBGet playback and download recovery](../features/nzbget-backend.md) for completed-folder mapping and Smart Duplicates behavior.
+With **RustyGet** chosen and **Stream while downloading** enabled, if the server also runs a `rustyget-stream` companion service, playback starts as soon as the leading video data is on disk while RustyGet finishes in the background. Once the download reaches `SUCCESS` and the finished file is readable in the completed folder, pausing or seeking automatically switches Kodi onto the completed file at that timestamp (preserving pause state). Without `rustyget-stream` (or with **NZBGet** chosen, or when resuming from a saved position), the add-on waits for downloading and processing to finish, then plays the completed video. Neither choice uses WebDAV or the local streaming proxy. See [RustyGet and NZBGet playback and download recovery](../features/nzbget-backend.md) for completed-folder mapping and Smart Duplicates behavior.
 
 ## Server projects
 

@@ -170,6 +170,9 @@ class _FakePlayer:
         # the transition call ``_set_is_playing(True)`` explicitly.
         pass
 
+    def pause(self):
+        pass
+
     def _set_is_playing(self, value):
         self._is_playing = bool(value)
 

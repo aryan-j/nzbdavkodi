@@ -38,7 +38,12 @@ if lib_path not in sys.path:
 import xbmc  # noqa: E402
 import xbmcaddon  # noqa: E402
 import xbmcgui  # noqa: E402
-from resources.lib import playback_context, playback_handoff, resume_store  # noqa: E402
+from resources.lib import (  # noqa: E402
+    playback_context,
+    playback_handoff,
+    resume_store,
+    rustyget_live_swap,
+)
 from resources.lib.http_util import notify as _notify  # noqa: E402
 from resources.lib.stream_proxy import StreamProxy  # noqa: E402
 from resources.lib.tmdbhelper_db_guard import Guard as _TmdbHelperGuard  # noqa: E402
@@ -182,6 +187,7 @@ class NzbdavPlayer(xbmc.Player):
         self._play_wall = 0.0
         self._monitor = xbmc.Monitor()
         self._proxy = proxy
+        self._live_swap = rustyget_live_swap.new_player_swap_state()
 
     def _cleanup_proxy_session(self):
         """Stop any active proxy ffmpeg processes.
@@ -291,6 +297,7 @@ class NzbdavPlayer(xbmc.Player):
                 self._state = PlaybackState.MONITORING
                 self._retry_count = 0
                 self._av_started = False
+                self._live_swap = rustyget_live_swap.new_player_swap_state()
                 # ``time.monotonic()`` rather than ``time.time()`` so an NTP
                 # step that lands during the 30 s startup grace can't trip a
                 # false "playback never started" notification. Compared
@@ -359,6 +366,7 @@ class NzbdavPlayer(xbmc.Player):
                 return
             self._av_started = True
             title = self._title
+            re_pause = rustyget_live_swap.note_av_started(self._live_swap)
         xbmc.log(
             "NeNeTeePee-Stream-Kodi: Playback already started for '{}'".format(title),
             xbmc.LOGINFO,
@@ -366,6 +374,8 @@ class NzbdavPlayer(xbmc.Player):
         from resources.lib.router_lastepisode import mark_last_episode_started
 
         mark_last_episode_started(metadata)
+        if re_pause:
+            rustyget_live_swap.apply_post_swap_pause(self, xbmc)
 
     def onAVStarted(self):
         """Reset retry state when playback begins successfully."""
@@ -377,6 +387,7 @@ class NzbdavPlayer(xbmc.Player):
             self._state = PlaybackState.MONITORING
             title = self._title
             metadata = dict(self._playback_metadata)
+            re_pause = rustyget_live_swap.note_av_started(self._live_swap)
         xbmc.log(
             "NeNeTeePee-Stream-Kodi: Playback started for '{}'".format(title),
             xbmc.LOGINFO,
@@ -384,6 +395,8 @@ class NzbdavPlayer(xbmc.Player):
         from resources.lib.router_lastepisode import mark_last_episode_started
 
         mark_last_episode_started(metadata)
+        if re_pause:
+            rustyget_live_swap.apply_post_swap_pause(self, xbmc)
 
     def _clear_stream_properties(self):
         """Erase the IPC window properties for this stream.
@@ -421,6 +434,7 @@ class NzbdavPlayer(xbmc.Player):
                 _PROP_PLAYBACK_METADATA,
             )
         )
+        rustyget_live_swap.clear_ready_swap_if_set(_HOME_WINDOW)
 
     def _enter_idle_and_clear(self, generation=None):
         """Transition to IDLE and clear the IPC properties (incl. liveness).
@@ -443,6 +457,7 @@ class NzbdavPlayer(xbmc.Player):
             ):
                 return
             self._state = PlaybackState.IDLE
+            self._live_swap = rustyget_live_swap.new_player_swap_state()
             self._clear_stream_properties()
 
     def _save_stable_resume(
@@ -477,11 +492,14 @@ class NzbdavPlayer(xbmc.Player):
         with self._state_lock:
             if self._state == PlaybackState.IDLE:
                 return
+            if rustyget_live_swap.consume_swap_teardown(self._live_swap):
+                return
             self._state = PlaybackState.IDLE
             title = self._title
             resume_key = self._resume_key
             position = self._last_position
-            av_started = self._av_started
+            av_started = self._av_started or bool(self._live_swap["had_av_started"])
+            self._live_swap = rustyget_live_swap.new_player_swap_state()
         # Cleanup outside the lock—`_cleanup_proxy_session` calls
         # `proxy.clear_sessions()` which kills ffmpeg processes; that
         # must not run while a Kodi callback thread holds the lock or
@@ -520,12 +538,15 @@ class NzbdavPlayer(xbmc.Player):
         with self._state_lock:
             if self._state == PlaybackState.IDLE:
                 return
+            if rustyget_live_swap.consume_swap_teardown(self._live_swap):
+                return
             self._state = PlaybackState.IDLE
             title = self._title
             resume_key = self._resume_key
             # Snapshot before _clear_stream_properties() empties it: this is
             # the identity of the playback that actually ended.
             metadata = dict(self._playback_metadata)
+            self._live_swap = rustyget_live_swap.new_player_swap_state()
         xbmc.log(
             "NeNeTeePee-Stream-Kodi: Playback completed for '{}'".format(title),
             xbmc.LOGINFO,
@@ -546,6 +567,7 @@ class NzbdavPlayer(xbmc.Player):
             if self._state != PlaybackState.MONITORING:
                 return
             self._state = PlaybackState.ERROR
+            self._live_swap["teardown_until"] = 0.0
             title = self._title
             retry_count = self._retry_count
         xbmc.log(
@@ -555,28 +577,52 @@ class NzbdavPlayer(xbmc.Player):
             xbmc.LOGERROR,
         )
 
-    def onPlayBackSeek(self, time, seek_offset):
-        """Capture the new seek target immediately for retry resume.
-
-        A seek can fail before the 1 Hz service tick gets a chance to refresh
-        ``_last_position`` via ``getTime()``. Without this callback the retry
-        path falls back to the older saved position and appears to "jump
-        backwards" after a failed seek.
-        """
+    def onPlayBackPaused(self):
+        """Record pause state and flip finished live stream onto local file."""
         with self._state_lock:
             if self._state not in (PlaybackState.MONITORING, PlaybackState.ERROR):
                 return
-            try:
-                self._last_position = max(0.0, float(time))
-            except (TypeError, ValueError):
-                pos_failed = True
-            else:
-                pos_failed = False
-            title = self._title
-            position = self._last_position
-        if pos_failed:
+            if not rustyget_live_swap.is_rustyget_live_url(self._stream_url):
+                return
+            self._live_swap["paused"] = True
+        rustyget_live_swap.execute_live_swap(self, _HOME_WINDOW, xbmcgui, "pause")
+
+    def onPlayBackResumed(self):
+        """Clear pending live-swap re-pause when user resumes playback."""
+        with self._state_lock:
+            rustyget_live_swap.note_playback_resumed(self._live_swap)
+
+    def onPlayBackSeekChapter(self, chapter):
+        """Flip finished live stream onto local file on chapter seek."""
+        del chapter
+        rustyget_live_swap.execute_live_swap(
+            self, _HOME_WINDOW, xbmcgui, "seek_chapter"
+        )
+
+    def _handle_live_seek(self, seek_seconds, title):
+        swapped = rustyget_live_swap.execute_live_swap(
+            self, _HOME_WINDOW, xbmcgui, "seek", target_seconds=seek_seconds
+        )
+        if not swapped:
+            self._save_position()
+            xbmc.log(
+                (
+                    "NeNeTeePee-Stream-Kodi: Live seek requested for '{}' "
+                    "-> {:.1f}s (swap pending)"
+                ).format(title, seek_seconds),
+                xbmc.LOGINFO,
+            )
+
+    def _handle_regular_seek(self, raw_time, seek_offset, title):
+        try:
+            position = max(0.0, float(raw_time))
+        except (TypeError, ValueError):
             self._save_position()
             return
+        with self._state_lock:
+            if self._state not in (PlaybackState.MONITORING, PlaybackState.ERROR):
+                return
+            self._last_position = position
         xbmc.log(
             (
                 "NeNeTeePee-Stream-Kodi: Playback seek for '{}' -> "
@@ -588,6 +634,23 @@ class NzbdavPlayer(xbmc.Player):
             ),
             xbmc.LOGINFO,
         )
+
+    def onPlayBackSeek(self, time, seek_offset):
+        """Capture seek target for retry resume or flip finished live stream."""
+        with self._state_lock:
+            if self._state not in (PlaybackState.MONITORING, PlaybackState.ERROR):
+                return
+            title = self._title
+            live_stream = rustyget_live_swap.is_rustyget_live_url(self._stream_url)
+            seek_seconds = (
+                rustyget_live_swap.seek_time_to_seconds(time, self._last_position)
+                if live_stream
+                else 0.0
+            )
+        if live_stream:
+            self._handle_live_seek(seek_seconds, title)
+            return
+        self._handle_regular_seek(time, seek_offset, title)
 
     def _save_position(self):
         """Save current playback position for resume on retry."""
@@ -603,7 +666,8 @@ class NzbdavPlayer(xbmc.Player):
         except _PLAYER_RUNTIME_ERRORS:
             duration = 0.0
         with self._state_lock:
-            self._last_position = position
+            if self._av_started or not self._live_swap["had_av_started"]:
+                self._last_position = position
             if duration > 0:
                 self._last_duration = duration
 
@@ -711,6 +775,7 @@ class NzbdavPlayer(xbmc.Player):
             return
 
         self._save_position()
+        rustyget_live_swap.check_tick_swap(self, _HOME_WINDOW, xbmcgui)
 
         with self._state_lock:
             state = self._state
@@ -746,12 +811,15 @@ class NzbdavPlayer(xbmc.Player):
                 self._state = PlaybackState.IDLE
                 self._session_generation += 1
                 self._playback_metadata = {}
+                retired_session = self._playback_session
                 resume = (
                     self._resume_key,
                     self._last_position,
-                    self._av_started,
+                    self._av_started or bool(self._live_swap["had_av_started"]),
                     self._last_duration,
                 )
+                self._live_swap = rustyget_live_swap.new_player_swap_state()
+        rustyget_live_swap.clear_swap_for_session(_HOME_WINDOW, retired_session)
         self._save_stable_resume(*resume)
         self._cleanup_proxy_session()
 
@@ -925,6 +993,7 @@ def _clear_stale_ipc_properties():
         _PROP_STREAM_TITLE,
         _PROP_PLAYBACK_METADATA,
         _PROP_PROXY_TOKEN,
+        rustyget_live_swap.LIVE_SWAP_PROPERTY,
         playback_handoff.SESSION_PROPERTY,
         playback_handoff.PENDING_PROPERTY,
     ):

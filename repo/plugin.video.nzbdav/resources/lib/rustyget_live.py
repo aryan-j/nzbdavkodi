@@ -269,12 +269,16 @@ def make_live_probe(ctx):
     return probe
 
 
-def _snapshot_pack_spec(pack_context, fallback_category):
+def _snapshot_completion_spec(pack_context, fallback_category):
     if not isinstance(pack_context, dict):
         return None
-    episode_context = pack_context.get("episode_context")
     smb_root = str(pack_context.get("smb_root") or "").strip()
-    if not isinstance(episode_context, dict) or not smb_root:
+    if not smb_root:
+        return None
+    raw_ep = pack_context.get("episode_context")
+    episode_context = dict(raw_ep) if isinstance(raw_ep, dict) else None
+    stream_url = str(pack_context.get("stream_url") or "").strip()
+    if episode_context is None and not stream_url:
         return None
     return {
         "smb_root": smb_root,
@@ -282,29 +286,40 @@ def _snapshot_pack_spec(pack_context, fallback_category):
             pack_context.get("category") or fallback_category or ""
         ).strip(),
         "completed_base": pack_context.get("completed_base"),
-        "episode_context": dict(episode_context),
+        "episode_context": episode_context,
+        "stream_url": stream_url,
+        "playback_session": str(pack_context.get("playback_session") or "").strip(),
     }
 
 
-def _record_completed_season_pack(
-    monitor, completed_id, completed_name, dest_dir, pack_spec
+def _requested_live_episode(episode_context):
+    if not isinstance(episode_context, dict):
+        return True, None
+    requested = season_pack.requested_episode(episode_context)
+    if requested is None:
+        return False, None
+    return True, requested
+
+
+def _resolve_completed_live_video(
+    monitor, completed_id, completed_name, dest_dir, spec
 ):
-    """Catalog a completed season pack after background live playback finishes."""
+    """Verify completed video readability, catalog season packs, and return path."""
     import time
 
     from resources.lib import episode_inventory, nzbget_resolver, season_pack_recording
 
     smb_folder = nzbget_resolver.nzbget_smb_target(
-        pack_spec["smb_root"],
+        spec["smb_root"],
         dest_dir,
-        pack_spec["category"],
-        pack_spec["completed_base"],
+        spec["category"],
+        spec["completed_base"],
     )
     if not smb_folder:
-        return False
-    requested = season_pack.requested_episode(pack_spec["episode_context"])
-    if requested is None:
-        return False
+        return None
+    ok_ep, requested = _requested_live_episode(spec["episode_context"])
+    if not ok_ep:
+        return None
 
     budget = nzbget_resolver._SMB_RESOLVE_BUDGET
     interval = nzbget_resolver._SMB_LIST_RETRY_INTERVAL
@@ -319,14 +334,16 @@ def _record_completed_season_pack(
         selected = inventory.selected_path if complete else None
         if selected is not None:
             if nzbget_resolver._smb_video_is_readable(selected):
-                return season_pack_recording.record_completed_inventory(
-                    "nzbget",
-                    completed_id,
-                    completed_name,
-                    dest_dir,
-                    pack_spec["episode_context"],
-                    inventory,
-                )
+                if spec["episode_context"] is not None:
+                    season_pack_recording.record_completed_inventory(
+                        "nzbget",
+                        completed_id,
+                        completed_name,
+                        dest_dir,
+                        spec["episode_context"],
+                        inventory,
+                    )
+                return selected
             unreadable_path = selected
         elif (
             complete
@@ -336,25 +353,29 @@ def _record_completed_season_pack(
             unreadable_path = None
 
         if time.monotonic() >= deadline:
-            if unreadable_path is None and last_complete is not None:
-                return season_pack_recording.record_completed_inventory(
+            if (
+                spec["episode_context"] is not None
+                and unreadable_path is None
+                and last_complete is not None
+            ):
+                season_pack_recording.record_completed_inventory(
                     "nzbget",
                     completed_id,
                     completed_name,
                     dest_dir,
-                    pack_spec["episode_context"],
+                    spec["episode_context"],
                     last_complete,
                 )
-            return False
+            return None
         if monitor.waitForAbort(interval):
-            return False
+            return None
 
 
 def watch_background_completion(  # pylint: disable=too-many-arguments
     nzbid, title, download_identity, dupe, settings_getter=None, pack_context=None
 ):
-    """Record ledger and season-pack inventory once a live-streamed job succeeds."""
-    from resources.lib import nzbget_resolver
+    """Record ledger, season-pack catalog, and swap target on completion."""
+    from resources.lib import nzbget_resolver, rustyget_live_swap
 
     url, user, password, category = nzbget_api._get_settings(settings_getter)
     snapshot = {
@@ -368,7 +389,27 @@ def watch_background_completion(  # pylint: disable=too-many-arguments
         return snapshot.get(key, default)
 
     pubdate, size = download_identity or (None, None)
-    pack_spec = _snapshot_pack_spec(pack_context, category)
+    spec = _snapshot_completion_spec(pack_context, category)
+
+    def _record_success(monitor, hist):
+        completed_id = hist.get("nzbid", nzbid)
+        nzbget_resolver.record_download(title, pubdate, size)
+        nzbget_resolver._record_fleet_pubdates(dupe, title, completed_id)
+        if spec is None or not hist.get("dest_dir"):
+            return
+        selected = _resolve_completed_live_video(
+            monitor,
+            completed_id,
+            hist.get("job_name") or title,
+            hist["dest_dir"],
+            spec,
+        )
+        if selected and spec["stream_url"]:
+            rustyget_live_swap.publish_ready_swap(
+                spec["playback_session"],
+                spec["stream_url"],
+                selected,
+            )
 
     def _watch():
         monitor = xbmc.Monitor()
@@ -377,19 +418,7 @@ def watch_background_completion(  # pylint: disable=too-many-arguments
                 hist = nzbget_api.history_status(nzbid, settings_getter=_snap_getter)
                 if hist.get("present"):
                     if hist.get("success"):
-                        completed_id = hist.get("nzbid", nzbid)
-                        nzbget_resolver.record_download(title, pubdate, size)
-                        nzbget_resolver._record_fleet_pubdates(
-                            dupe, title, completed_id
-                        )
-                        if pack_spec is not None and hist.get("dest_dir"):
-                            _record_completed_season_pack(
-                                monitor,
-                                completed_id,
-                                hist.get("job_name") or title,
-                                hist["dest_dir"],
-                                pack_spec,
-                            )
+                        _record_success(monitor, hist)
                     return
                 if monitor.waitForAbort(_BG_POLL_SECONDS):
                     return

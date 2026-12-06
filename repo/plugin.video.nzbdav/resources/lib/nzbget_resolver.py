@@ -1052,6 +1052,15 @@ def _build_submit_ctx(
     return ctx
 
 
+def _current_playback_session():
+    try:
+        from resources.lib import playback_handoff
+
+        return playback_handoff.session_token(xbmcgui.Window(10000))
+    except RuntimeError:
+        return ""
+
+
 def _submit_poll_resolve(ctx, nzb_url, title, download_pubdate, download_size):
     """Submit the NZB, poll to completion, then resolve+play the SMB video.
 
@@ -1188,6 +1197,7 @@ def _submit_poll_resolve(ctx, nzb_url, title, download_pubdate, download_size):
                 submitted_nzbids=list(getattr(ctx, "submitted_nzbids", None) or []),
                 adopted_nzbids=list(getattr(ctx, "adopted_nzbids", None) or []),
             )[1]
+        ctx.on_success(result["stream_url"])
         rustyget_live.watch_background_completion(
             result.get("nzbid", nzbid),
             title,
@@ -1199,9 +1209,10 @@ def _submit_poll_resolve(ctx, nzb_url, title, download_pubdate, download_size):
                 "category": getattr(ctx, "category", ""),
                 "completed_base": getattr(ctx, "completed_base", None),
                 "episode_context": getattr(ctx, "episode_context", None),
+                "stream_url": result["stream_url"],
+                "playback_session": _current_playback_session(),
             },
         )
-        ctx.on_success(result["stream_url"])
         return True
     _play_completed_download(
         ctx,
