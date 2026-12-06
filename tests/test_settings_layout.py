@@ -166,6 +166,15 @@ def test_backend_and_indexer_panels(settings_root):
             ("condition", "playback_backend", "3"),
         ], setting_id
         assert _setting_by_id(indexers, setting_id) is None
+    backend_group = backend.find("group")
+    stream_live = _setting_by_id(backend_group, "rustyget_stream_in_progress")
+    assert stream_live is not None
+    assert stream_live.get("type") == "boolean"
+    assert stream_live.findtext("default") == "true"
+    live_dep = _dependency_for(stream_live, "visible", "playback_backend")
+    assert live_dep is not None
+    assert live_dep.text == "1" and live_dep.get("operator") is None
+    assert _setting_by_id(indexers, "rustyget_stream_in_progress") is None
     assert _index_of_setting(backend, lambda s: s.get("id") == "nzbdav_url") < (
         _index_of_setting(backend, lambda s: s.get("id") == "webdav_url")
     )

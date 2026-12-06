@@ -69,6 +69,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Stream while downloading on RustyGet.** A new **Stream while downloading**
+  option (`rustyget_stream_in_progress`, on by default when **Playback
+  backend** is **RustyGet**) checks the server's `rustyget-stream` companion
+  service while the download is still active:
+    - Once the beginning of the video is on disk, playback starts over HTTP
+      while RustyGet finishes downloading and unpacking in the background, and
+      a background watcher records the download ledger and any completed
+      season-pack inventory once the job succeeds.
+    - When using HTTPS, status probes and direct streams stay on TLS instead of
+      downgrading to plaintext HTTP. When `rustyget-stream` is unavailable, when
+      **NZBGet** is chosen instead, or when resuming a playback with a saved
+      bookmark offset, the add-on waits for the finished file in the completed
+      folder as before.
 - **RustyGet and NZBGet are separate Playback backend choices.** The choice
   that was called **NZBGet** is now **RustyGet**, with the same behavior:
   every copy of a release goes to the server in one `appendfleet` call and

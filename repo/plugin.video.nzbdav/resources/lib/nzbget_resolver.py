@@ -14,7 +14,7 @@ import hashlib
 import os
 import threading
 import time
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 import xbmc
 import xbmcgui
@@ -369,6 +369,15 @@ def _tick_tracked_member(state, dialog, settings_getter, dupe_key, fleet=None):
         _refresh_unpack(state, group, settings_getter)
         _update_active_dialog(dialog, group, state, fleet)
         state["promotion_deadline"] = None
+        live_probe = (fleet or {}).get("live_probe")
+        if callable(live_probe) and str(group.get("status") or "").upper() != "PAUSED":
+            stream_url = live_probe(current)
+            if stream_url:
+                return {
+                    "outcome": "streaming",
+                    "stream_url": stream_url,
+                    "nzbid": current,
+                }
         return None
     hist = nzbget_api.history_status(current, settings_getter=settings_getter)
     if not hist["present"]:
@@ -807,6 +816,7 @@ class _SubmitCtx:  # pylint: disable=too-few-public-methods
         # (nzbget_resolver_diag).
         self.smb_probe = None
         self.smb_probe_inventory = None
+        self.resume_seconds = 0.0
 
 
 def _gone_completed_folder(completed_job, ctx):
@@ -1121,6 +1131,8 @@ def _submit_poll_resolve(ctx, nzb_url, title, download_pubdate, download_size):
         owned += list(getattr(ctx, "adopted_nzbids", None) or [])
         return list(dict.fromkeys(owned))
 
+    from resources.lib import rustyget_live
+
     result = poll_nzbget_job(
         nzbid,
         ctx.dialog,
@@ -1144,6 +1156,7 @@ def _submit_poll_resolve(ctx, nzb_url, title, download_pubdate, download_size):
                 if getattr(ctx, "bulk_fleet", False)
                 else _pick_rescue_callable(ctx, nzb_url, title, pick_nzbid=nzbid)
             ),
+            "live_probe": rustyget_live.make_live_probe(ctx),
         },
     )
     if getattr(ctx, "bulk_unrecorded_nzbids", None):
@@ -1160,6 +1173,36 @@ def _submit_poll_resolve(ctx, nzb_url, title, download_pubdate, download_size):
     )
     if handled:
         return leave_job
+    if result["outcome"] == "streaming":
+        if _dialog_detached(ctx.dialog):
+            ctx.on_failure(None)
+            return True
+        if _dialog_canceled(ctx.dialog):
+            return _handle_poll_failure(
+                "canceled",
+                nzbid,
+                getter,
+                ctx.on_failure,
+                cancel_event=ctx.cancel_event,
+                poll_result=result,
+                submitted_nzbids=list(getattr(ctx, "submitted_nzbids", None) or []),
+                adopted_nzbids=list(getattr(ctx, "adopted_nzbids", None) or []),
+            )[1]
+        rustyget_live.watch_background_completion(
+            result.get("nzbid", nzbid),
+            title,
+            (download_pubdate, download_size),
+            getattr(ctx, "dupe", None),
+            getter,
+            pack_context={
+                "smb_root": getattr(ctx, "smb_root", ""),
+                "category": getattr(ctx, "category", ""),
+                "completed_base": getattr(ctx, "completed_base", None),
+                "episode_context": getattr(ctx, "episode_context", None),
+            },
+        )
+        ctx.on_success(result["stream_url"])
+        return True
     _play_completed_download(
         ctx,
         result["dest_dir"],
@@ -1366,6 +1409,7 @@ def _run_nzbget_backend(  # pylint: disable=too-many-arguments
     season_pack_record=None,
     episode_context=None,
     pick_indexer="",
+    resume_seconds=0.0,
 ):
     """Shared NZBGet flow: reuse completed files, else submit -> poll -> SMB.
 
@@ -1406,6 +1450,7 @@ def _run_nzbget_backend(  # pylint: disable=too-many-arguments
         )
         holder["ctx"] = ctx
         ctx.pick_indexer = str(pick_indexer or "")
+        ctx.resume_seconds = resume_seconds
         ctx.episode_context = (
             dict(episode_context) if isinstance(episode_context, dict) else None
         )
@@ -1447,6 +1492,23 @@ def _apply_resume(listitem, resume_seconds):
         listitem.setProperty("StartOffset", str(seconds))
 
 
+def _is_http_stream(url):
+    return str(url or "").lower().startswith(("http://", "https://"))
+
+
+def _make_nzbget_listitem(video_url, resume_seconds):
+    listitem = xbmcgui.ListItem(path=video_url)
+    if _is_http_stream(video_url):
+        from resources.lib import resolver
+
+        listitem.setContentLookup(False)
+        listitem.setMimeType(
+            resolver._video_mime_for_path(resolver._url_path(video_url))
+        )
+    _apply_resume(listitem, resume_seconds)
+    return listitem
+
+
 def _arm_playback_monitor(video_url, resume_seconds, resume_key):
     """Hand the SMB session to the background ``NzbdavPlayer`` monitor.
 
@@ -1462,11 +1524,19 @@ def _arm_playback_monitor(video_url, resume_seconds, resume_key):
     keys resume on the playable URL. Mirror resolver's keys but avoid importing
     it here so the two resolvers don't form an import cycle.
     """
+    if _is_http_stream(video_url):
+        parts = urlsplit(video_url)
+        clean_url = "{}://{}{}".format(parts.scheme, parts.netloc, parts.path)
+        stream_title = parts.path.rsplit("/", 1)[-1] or "stream"
+        effective_key = resume_key or clean_url
+    else:
+        stream_title = video_url.rsplit("/", 1)[-1]
+        effective_key = resume_key or video_url
     home = xbmcgui.Window(10000)
     home.setProperty("nzbdav.stream_url", video_url)
-    home.setProperty("nzbdav.resume_key", resume_key or video_url)
+    home.setProperty("nzbdav.resume_key", effective_key)
     home.setProperty("nzbdav.resume_offset", str(resume_seconds))
-    home.setProperty("nzbdav.stream_title", video_url.rsplit("/", 1)[-1])
+    home.setProperty("nzbdav.stream_title", stream_title)
     home.setProperty("nzbdav.active", "true")
 
 
@@ -1487,8 +1557,7 @@ def resolve_and_play_nzbget(
     def on_success(video_url):
         from resources.lib import playback_context
 
-        listitem = xbmcgui.ListItem(path=video_url)
-        _apply_resume(listitem, resume_seconds)
+        listitem = _make_nzbget_listitem(video_url, resume_seconds)
         with playback_context.handoff(play_url=video_url) as session:
             playback_context.prepare_playback(
                 listitem,
@@ -1516,6 +1585,7 @@ def resolve_and_play_nzbget(
         season_pack_record=params.get("_season_pack"),
         episode_context=params.get("_episode_context"),
         pick_indexer=params.get("_selected_indexer", ""),
+        resume_seconds=resume_seconds,
     )
 
 
@@ -1544,8 +1614,7 @@ def play_nzbget(
     def on_success(video_url):
         from resources.lib import playback_context
 
-        listitem = xbmcgui.ListItem(path=video_url)
-        _apply_resume(listitem, resume_seconds)
+        listitem = _make_nzbget_listitem(video_url, resume_seconds)
         with playback_context.handoff(play_url=video_url) as session:
             playback_context.prepare_playback(
                 listitem,
@@ -1574,4 +1643,5 @@ def play_nzbget(
         season_pack_record=resolve_params.get("_season_pack"),
         episode_context=resolve_params.get("_episode_context"),
         pick_indexer=resolve_params.get("_selected_indexer", ""),
+        resume_seconds=resume_seconds,
     )

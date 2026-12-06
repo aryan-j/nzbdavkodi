@@ -246,6 +246,14 @@
 						</dependency>
 					</dependencies>
 				</setting>
+				<setting id="rustyget_stream_in_progress" type="boolean" label="30809" help="30810">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend">1</dependency>
+					</dependencies>
+				</setting>
 				<setting id="nzbget_max_backups" type="integer" label="30613" help="30614">
 					<level>0</level>
 					<default>-1</default>

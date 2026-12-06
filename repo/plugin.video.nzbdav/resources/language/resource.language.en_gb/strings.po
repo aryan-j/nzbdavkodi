@@ -2992,3 +2992,12 @@ msgstr ""
 msgctxt "#30808"
 msgid "{} failed {}"
 msgstr ""
+
+msgctxt "#30809"
+msgid "Stream while downloading"
+msgstr ""
+
+msgctxt "#30810"
+msgid "Start playback as soon as the beginning of the video is on disk instead of waiting for the full download to finish (requires rustyget-stream on the server)."
+msgstr ""
+

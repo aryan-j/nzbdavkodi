@@ -57,6 +57,7 @@ settings appear below the dropdown, and both choices share them:
 | **Server password** | *(empty)* | The server's control password. |
 | **Category** | *(empty)* | The category to submit under. NeNeTeePee-Stream-Kodi also uses it to find the completed file when it can't read NZBGet's own `DestDir`. |
 | **Completed Folder (SMB or Local Path)** | *(empty)* | NZBGet's completed-downloads base as Kodi sees it. This can be an SMB URL, for example `smb://server/downloads/completed`, or a local/mounted path such as an NFS mount, for example `/storage/nzbget/downloads`. An NFS hard mount is [recommended](#recommended-mount-the-completed-folder-over-nfs). |
+| **Stream while downloading** | On | Visible for **RustyGet** (`playback_backend = 1`). When paired with a `rustyget-stream` companion service on the server, playback starts over HTTP as soon as the beginning of the video is ready while RustyGet finishes in the background. Servers without `rustyget-stream`, stock **NZBGet**, and resumed plays wait for the completed file. |
 
 Use **Test server connection** to check the control API. With RustyGet chosen, the test also says when the server is not RustyGet. Use **Test Completed
 Folder** to check that Kodi can reach the completed folder. Playback fails with

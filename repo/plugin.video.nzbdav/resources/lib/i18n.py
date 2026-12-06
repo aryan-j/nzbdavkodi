@@ -268,6 +268,12 @@ _FALLBACK_STRINGS = {
     30806: "no connection",
     30807: "not an NZB",
     30808: "{} failed {}",
+    30809: "Stream while downloading",
+    30810: (
+        "Start playback as soon as the beginning of the video is on disk "
+        "instead of waiting for the full download to finish (requires "
+        "rustyget-stream on the server)."
+    ),
     30696: "not downloading 1 duplicate",
     30697: "not downloading {} duplicates",
     30700: "{} copies ({} listings on {} indexers)",

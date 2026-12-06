@@ -52,7 +52,7 @@ def _reap_readahead_threads():
     leftover = [
         t
         for t in threading.enumerate()
-        if t.name == "nzbdav-readahead" and t.is_alive()
+        if t.name in ("nzbdav-readahead", "nzbdav-rustyget-bg-ledger") and t.is_alive()
     ]
     if not leftover:
         return
@@ -301,3 +301,25 @@ def _offline_episode_order(monkeypatch):
         raise OSError("network disabled in unit tests")
 
     monkeypatch.setattr(episode_order, "_default_http_get", lambda: _offline)
+
+
+@pytest.fixture(autouse=True)
+def _offline_rustyget_live(monkeypatch, request):
+    """Keep RustyGet live-stream probes off the network in unit tests."""
+    if any(
+        request.node.get_closest_marker(marker)
+        for marker in ("functional", "integration", "extreme")
+    ):
+        return
+    from resources.lib import rustyget_live
+
+    def _offline(*args, **kwargs):
+        del args, kwargs
+        raise OSError("network disabled in unit tests")
+
+    def _no_ips(hostname):
+        del hostname
+        return set()
+
+    monkeypatch.setattr(rustyget_live, "_urlopen", _offline)
+    monkeypatch.setattr(rustyget_live, "_resolve_host_ips", _no_ips)
