@@ -244,7 +244,7 @@ def resolve(handle, params):
     """Handle plugin:// URL resolution (TMDBHelper integration).
 
     Decodes parameters, polls until the stream is ready, then calls
-    setResolvedUrl() — True on success, False on any failure — so Kodi
+    setResolvedUrl()—True on success, False on any failure—so Kodi
     always receives a resolution response and does not hang.
 
     Settings reads and the DialogProgress create call live inside the
@@ -258,6 +258,13 @@ def resolve(handle, params):
     nzb_url = _resolver.unquote(params.get("nzburl", ""))
     title = _resolver.unquote(params.get("title", ""))
     effects = None
+
+    from resources.lib.playback_backend import get_backend, get_setting
+    from resources.lib.streamnzb_player import play_streamnzb
+
+    if get_backend(get_setting) == "streamnzb":
+        play_streamnzb(params, get_setting, handle=handle)
+        return
 
     if not nzb_url and not params.get("_season_pack"):
         _resolver._reject_resolve_handle(
@@ -323,19 +330,28 @@ def resolve_and_play(nzb_url, title, params=None):
     Settings reads and `dialog.create()` live inside the try block so
     a raise from either still routes through `_handle_resolve_exception`
     and lets the user see a notification rather than silently no-op'ing
-    on the RunPlugin path. Same fix as `resolve()` — TODO.md §H.2-H9.
+    on the RunPlugin path. Same fix as `resolve()`—TODO.md §H.2-H9.
     """
     dialog = None
     effects = None
     try:
         _resolver._resolve_stage("enter resolve_and_play")
         # NZBGet backend toggle (handle-less path). resolve_and_play has no
-        # plugin handle — TMDBHelper /resolve, the in-addon search picker,
-        # and script-play all reach here — so play_nzbget starts playback
+        # plugin handle—TMDBHelper /resolve, the in-addon search picker,
+        # and script-play all reach here—so play_nzbget starts playback
         # via xbmc.Player() rather than setResolvedUrl. The nzbdav
         # streaming/fallback machinery below is bypassed.
         resolve_params = params or {}
         settings_getter = resolve_params.get("_settings_getter")
+        from resources.lib.playback_backend import get_backend, get_setting
+        from resources.lib.streamnzb_player import play_streamnzb
+
+        backend_getter = settings_getter or get_setting
+        if get_backend(backend_getter) == "streamnzb":
+            stream_params = dict(resolve_params)
+            stream_params.setdefault("title", title)
+            play_streamnzb(stream_params, backend_getter)
+            return
         if _resolver._nzbget_enabled(settings_getter):
             _resolver._resolve_and_play_nzbget_delegate(
                 nzb_url, title, params, resolve_params

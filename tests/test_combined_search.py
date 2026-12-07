@@ -17,7 +17,7 @@ def _make_result(title, link, indexer="TestIndexer"):
     Parameters:
         title (str): Item title shown to the user.
         link (str): Unique download or detail URL for the item.
-        indexer (str): Name of the provider/indexer; defaults to "TestIndexer".
+        indexer (str): Name of the provider/indexer; defaults to "TestIndexer."
 
     Returns:
         dict: A provider search item with keys:
@@ -58,7 +58,7 @@ DUPLICATE_RESULT = _make_result(
 def _mock_addon(nzbhydra_enabled="true", prowlarr_enabled="false"):
     """
     Create a MagicMock addon whose `getSetting` returns configured
-    enabled/disabled values for NZBHydra and Prowlarr.
+    true/false values for NZBHydra and Prowlarr.
 
     Parameters:
         nzbhydra_enabled (str): Value returned for the "nzbhydra_enabled"
@@ -68,8 +68,8 @@ def _mock_addon(nzbhydra_enabled="true", prowlarr_enabled="false"):
 
     Returns:
         MagicMock: A mock addon with `getSetting(key)` returning the
-            corresponding configured value for "nzbhydra_enabled" and
-            "prowlarr_enabled", and an empty string for any other keys.
+            corresponding configured value for ``nzbhydra_enabled`` and
+            ``prowlarr_enabled``, and an empty string for any other keys.
     """
     addon = MagicMock()
     addon.getSetting.side_effect = lambda k: {
@@ -171,6 +171,27 @@ def test_movie_search_does_not_resolve_tvdb(mock_addon, mock_prowlarr, mock_reso
 
     mock_resolve.assert_not_called()
     assert mock_prowlarr.call_args.kwargs["tvdb"] == ""
+
+
+@patch("resources.lib.tvdb_resolver.resolve_movie_imdb_id", return_value="tt0133093")
+@patch("resources.lib.prowlarr.search_prowlarr", return_value=([PROWLARR_RESULT], None))
+@patch("xbmcaddon.Addon")
+def test_movie_tmdb_only_resolves_imdb_for_provider_search(
+    mock_addon, mock_prowlarr, mock_resolve
+):
+    mock_addon.return_value = _mock_addon(
+        nzbhydra_enabled="false", prowlarr_enabled="true"
+    )
+    _search_all_providers(SearchQuery("movie", "The Matrix", tmdb_id="603"))
+    assert mock_resolve.call_count == 1
+    assert mock_prowlarr.call_args.kwargs["imdb"] == "tt0133093"
+    assert mock_prowlarr.call_args.kwargs["tvdb"] == ""
+
+    mock_resolve.reset_mock()
+    _search_all_providers(
+        SearchQuery("movie", "The Matrix", tmdb_id="603", imdb="tt0133093")
+    )
+    mock_resolve.assert_not_called()
 
 
 @patch("resources.lib.tvdb_resolver.resolve_tvdb_id", return_value="")

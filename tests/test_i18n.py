@@ -63,7 +63,7 @@ def test_addon_name_falls_back_when_kodi_returns_empty():
 
     xbmcaddon.Addon().getAddonInfo.return_value = ""
     result = addon_name()
-    assert result == "NZB-DAV"
+    assert result == "NeNeTeePee-Stream-Kodi"
 
 
 def test_addon_returns_none_when_kodi_not_registered():
@@ -99,7 +99,7 @@ def test_addon_name_returns_fallback_when_addon_none():
             raise RuntimeError("unknown addon id")
 
         xbmcaddon.Addon = _raise_runtime
-        assert addon_name() == "NZB-DAV"
+        assert addon_name() == "NeNeTeePee-Stream-Kodi"
     finally:
         xbmcaddon.Addon = original
 
@@ -163,7 +163,7 @@ def test_season_pack_picker_strings_have_fallbacks_and_po_entries():
 
 def test_fmt_returns_id_and_args_for_missing_template():
     """When the resolved template is the ``#<id>`` sentinel, fmt() must
-    surface both the missing id AND the args the caller passed —
+    surface both the missing id AND the args the caller passed;
     previously the empty-template + suffix path produced a
     leading-space gibberish like ` ('foo',)`."""
     import xbmcaddon
@@ -178,7 +178,7 @@ def test_fmt_returns_id_and_args_for_missing_template():
 
 def test_strings_po_has_added_orphan_ids():
     """Settings.xml references 30160 / 30183 / 30184 / 30185 as labels
-    but no msgctxt entry existed before this fix — Kodi rendered them
+    but no msgctxt entry existed before this fix—Kodi rendered them
     as raw numbers. Verify the .po file now defines them."""
     import os
 
@@ -222,7 +222,7 @@ def test_strings_po_has_readahead_buffer_label():
 
 def test_settings_xml_uses_30129_for_prowlarr_api_key():
     """The orphan #30129 ("Prowlarr API Key") msgctxt previously had
-    no consumer — settings.xml reused the generic #30003 ("API Key")
+    no consumer—settings.xml reused the generic #30003 ("API Key")
     label for prowlarr_api_key. Verify the renumbering took effect so
     the existing translation actually lights up."""
     import os
@@ -244,8 +244,8 @@ def test_settings_xml_uses_30129_for_prowlarr_api_key():
 def test_settings_category_help_strings_are_defined():
     """Every <category> in settings.xml must have a non-empty help= id, and
     that id must resolve to a real msgctxt in strings.po. Highlighting a
-    category tab in the Options sidebar should never show
-    "No information available"."""
+    category tab in the Options sidebar should never show the
+    "No information available" placeholder."""
     import os
     import re
     import xml.etree.ElementTree as ET
@@ -278,3 +278,23 @@ def test_settings_category_help_strings_are_defined():
             'category id={} references help="{}" with no matching '
             "msgctxt in strings.po".format(category.get("id"), help_id)
         )
+
+
+def test_picker_toggle_strings_have_fallbacks():
+    """The picker toggle strings must resolve even before strings.po loads."""
+    from unittest.mock import patch as _patch
+
+    from resources.lib import i18n
+
+    with _patch.object(i18n, "addon", return_value=None):
+        assert i18n.fmt(30367, 530) == "Showing all 530 sources (filters off)"
+        assert (
+            i18n.fmt(30368, 428)
+            == "[Enter] Download & Play     [C] Show all (428 hidden)     [Esc] Back"
+        )
+        assert (
+            i18n.string(30369)
+            == "[Enter] Download & Play     [C] Show filtered     [Esc] Back"
+        )
+        assert i18n.string(30370) == "[Enter] Download & Play     [Esc] Back"
+        assert i18n.fmt(30371, "codec") == "FILTERED: codec"

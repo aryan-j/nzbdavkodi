@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 nzbdav contributors
 
-"""NZB-DAV background service — hosts stream proxy and monitors playback."""
+"""NeNeTeePee-Stream-Kodi proxy and playback monitoring service."""
 
 import faulthandler
+import json
 import os
 import sys
 import threading
@@ -11,9 +12,20 @@ from enum import Enum
 
 # Same faulthandler hook as addon.py, but the service runs continuously so
 # this catches crashes during the long-lived stream-proxy thread too.
+# Kodi runs each add-on call in its own Python sub-interpreter, but this hook
+# is process-wide: enabling it again releases the previous call's log file
+# object after its interpreter is gone, which segfaults Kodi. So enable it only
+# once, on a plain descriptor that stays open for the life of the process.
 try:
-    _fh = open("/tmp/nzbdav-faulthandler-service.log", "a", buffering=1)  # nosec B108
-    faulthandler.enable(file=_fh, all_threads=True)
+    if not faulthandler.is_enabled():
+        faulthandler.enable(
+            file=os.open(
+                "/tmp/nzbdav-faulthandler-service.log",  # nosec B108
+                os.O_WRONLY | os.O_APPEND | os.O_CREAT,
+                0o644,
+            ),
+            all_threads=True,
+        )
 except OSError:
     pass
 
@@ -26,9 +38,15 @@ if lib_path not in sys.path:
 import xbmc  # noqa: E402
 import xbmcaddon  # noqa: E402
 import xbmcgui  # noqa: E402
-from resources.lib import resume_store  # noqa: E402
+from resources.lib import (  # noqa: E402
+    playback_context,
+    playback_handoff,
+    resume_store,
+    rustyget_live_swap,
+)
 from resources.lib.http_util import notify as _notify  # noqa: E402
 from resources.lib.stream_proxy import StreamProxy  # noqa: E402
+from resources.lib.tmdbhelper_db_guard import Guard as _TmdbHelperGuard  # noqa: E402
 
 # Proxy-lifecycle helpers live in a sibling module to keep this entry module
 # under the file-size budget. The thin wrappers below preserve the original
@@ -45,6 +63,7 @@ _PROP_STREAM_URL = "nzbdav.stream_url"
 _PROP_RESUME_KEY = "nzbdav.resume_key"
 _PROP_RESUME_OFFSET = "nzbdav.resume_offset"
 _PROP_STREAM_TITLE = "nzbdav.stream_title"
+_PROP_PLAYBACK_METADATA = "nzbdav.playback_metadata"
 _PROP_ACTIVE = "nzbdav.active"
 # Persistent live-playback liveness flag (distinct from the consume-once
 # ``_PROP_ACTIVE`` handoff signal): set while the service monitors a stream and
@@ -54,6 +73,7 @@ _PROP_PLAYING = "nzbdav.playing"
 _PROP_PROXY_PORT = "nzbdav.proxy_port"
 _PROP_PROXY_TOKEN = "nzbdav.proxy_token"  # nosec B105 — settings key, not a secret
 
+_DURATION_UNSET = object()
 _HOME_WINDOW = xbmcgui.Window(10000)
 _PLAYER_RUNTIME_ERRORS = (
     AttributeError,
@@ -74,7 +94,7 @@ def _coerce_resume_offset(value):
 
 # Bounds for retry settings. Without clamps, a typo of "99999" would
 # wedge the player monitor for ~28 hours between attempts (delay) or
-# never give up retrying a permanently-broken stream (max_retries).
+# never give up retrying a permanently broken stream (max_retries).
 # The accepted ranges below cover every realistic recovery scenario:
 #   * max_retries: 0 disables retries entirely; 10 already takes >1 minute
 #     of cumulative backoff with the default 5 s delay.
@@ -89,7 +109,7 @@ _STREAM_RETRY_DELAY_MAX = 300
 def _clamp_int_setting(setting_id, value, lo, hi):
     """Clamp an integer setting and log when user input was out of range.
 
-    Mirrors the helper in ``stream_proxy.py`` / ``resolver.py`` — kept
+    Mirrors the helper in ``stream_proxy.py`` / ``resolver.py``—kept
     as a private duplicate (rather than imported) so ``service.py``
     stays importable in the early service-startup phase before
     ``resources.lib`` is fully wired into ``sys.path`` for some
@@ -102,9 +122,10 @@ def _clamp_int_setting(setting_id, value, lo, hi):
         clamped = hi
     if clamped != value:
         xbmc.log(
-            "NZB-DAV: Setting {}={} out of range [{}..{}]; clamping to {}".format(
-                setting_id, value, lo, hi, clamped
-            ),
+            (
+                "NeNeTeePee-Stream-Kodi: Setting {}={} out of range "
+                "[{}..{}]; clamping to {}"
+            ).format(setting_id, value, lo, hi, clamped),
             xbmc.LOGWARNING,
         )
     return clamped
@@ -117,8 +138,8 @@ class PlaybackState(Enum):
 
         IDLE -> MONITORING   (new stream signalled via window properties)
         MONITORING -> ERROR  (onPlayBackError fires)
-        ERROR -> MONITORING  (retry succeeds — onAVStarted resets)
-        ERROR -> IDLE        (max retries exceeded, or retries disabled)
+        ERROR -> MONITORING  (retry succeeds—onAVStarted resets)
+        ERROR -> IDLE        (max retries exceeded, or retries turned off)
         MONITORING -> IDLE   (onPlayBackStopped or onPlayBackEnded)
     """
 
@@ -131,7 +152,7 @@ class NzbdavPlayer(xbmc.Player):
     """Persistent playback monitor running inside the background service.
 
     Registered once when the service starts and kept alive for the entire Kodi
-    session.  The plugin (resolver.py) signals a new stream by writing window
+    session. The plugin (resolver.py) signals a new stream by writing window
     properties; ``tick()`` is called every second from the service loop to check
     those properties and handle retries.
     """
@@ -145,23 +166,31 @@ class NzbdavPlayer(xbmc.Player):
         # GIL makes individual attribute writes atomic but does NOT
         # protect "if state == X: state = Y" sequences. Without the lock
         # a callback could flip state between tick's check and tick's
-        # write, e.g. user-stop racing into a retry attempt.
+        # write, for example, user-stop racing into a retry attempt.
         # ``RLock`` so tick → _retry_playback → onAVStarted on the same
         # thread doesn't self-deadlock. Closes TODO.md §H.2-H16.
         self._state_lock = threading.RLock()
         self._state = PlaybackState.IDLE
         self._stream_url = ""
+        self._playback_metadata = {}
+        self._session_generation = 0
+        self._playback_session = ""
         self._resume_key = ""
         self._title = ""
         self._last_position = 0.0
+        self._last_duration = None
         self._retry_count = 0
         self._av_started = False
         self._play_time = 0.0
+        # Wall-clock start of the session, matched against kodi.log timestamps
+        # when a failure dialog shows the errors Kodi logged.
+        self._play_wall = 0.0
         self._monitor = xbmc.Monitor()
         self._proxy = proxy
+        self._live_swap = rustyget_live_swap.new_player_swap_state()
 
     def _cleanup_proxy_session(self):
-        """Kill any active proxy ffmpeg processes.
+        """Stop any active proxy ffmpeg processes.
 
         Called from onPlayBackStopped / onPlayBackEnded so a clean stop
         immediately tears down the remux chain instead of leaving ffmpeg
@@ -169,6 +198,15 @@ class NzbdavPlayer(xbmc.Player):
         """
         if self._proxy is None:
             return
+        if not playback_handoff.session_matches(_HOME_WINDOW, self._playback_session):
+            try:
+                play_url = _HOME_WINDOW.getProperty(_PROP_STREAM_URL)
+                port = _HOME_WINDOW.getProperty(_PROP_PROXY_PORT)
+            except _PLAYER_RUNTIME_ERRORS:
+                return
+            if isinstance(play_url, str) and isinstance(port, str) and port:
+                if play_url.startswith("http://127.0.0.1:{}/".format(port)):
+                    return
         try:
             self._proxy.clear_sessions()
         except _PLAYER_RUNTIME_ERRORS:
@@ -183,7 +221,7 @@ class NzbdavPlayer(xbmc.Player):
         the clamps applied below an unclamped 99999 retry_delay would
         freeze the monitor loop for ~28 h between retries. The clamp
         helper logs the original value at LOGWARNING so users debugging
-        "why didn't my stream retry?" see the cause in kodi.log.
+        "why didn't the stream retry?" see the cause in kodi.log.
         """
         addon = xbmcaddon.Addon("plugin.video.nzbdav")
         enabled = addon.getSetting("stream_auto_retry").lower() == "true"
@@ -227,49 +265,117 @@ class NzbdavPlayer(xbmc.Player):
         active = _HOME_WINDOW.getProperty(_PROP_ACTIVE)
         if active != "true":
             return
-        with self._state_lock:
-            self._stream_url = _HOME_WINDOW.getProperty(_PROP_STREAM_URL)
-            self._resume_key = _HOME_WINDOW.getProperty(_PROP_RESUME_KEY)
-            self._last_position = _coerce_resume_offset(
-                _HOME_WINDOW.getProperty(_PROP_RESUME_OFFSET)
+        with playback_handoff.snapshot_guard() as locked:
+            if locked is False or _HOME_WINDOW.getProperty(_PROP_ACTIVE) != "true":
+                return
+            session = playback_handoff.session_token(_HOME_WINDOW)
+            values = {
+                key: _HOME_WINDOW.getProperty(key)
+                for key in playback_handoff.MONITOR_PROPERTIES
+            }
+            if locked is None and (
+                not playback_handoff.session_matches(_HOME_WINDOW, session)
+                or _HOME_WINDOW.getProperty(_PROP_ACTIVE) != "true"
+            ):
+                # ACTIVE is the producer's final commit marker when no lock can open.
+                return
+            with self._state_lock:
+                self._session_generation += 1
+                self._playback_session = session
+                try:
+                    snapshot = json.loads(values[_PROP_PLAYBACK_METADATA] or "{}")
+                except (ValueError, TypeError):
+                    snapshot = {}
+                self._playback_metadata = playback_context.metadata_from_params(
+                    {"_playback_metadata": snapshot}
+                )
+                self._stream_url = values[_PROP_STREAM_URL]
+                self._resume_key = values[_PROP_RESUME_KEY]
+                self._last_position = _coerce_resume_offset(values[_PROP_RESUME_OFFSET])
+                self._last_duration = None
+                self._title = values[_PROP_STREAM_TITLE]
+                self._state = PlaybackState.MONITORING
+                self._retry_count = 0
+                self._av_started = False
+                self._live_swap = rustyget_live_swap.new_player_swap_state()
+                # ``time.monotonic()`` rather than ``time.time()`` so an NTP
+                # step that lands during the 30 s startup grace can't trip a
+                # false "playback never started" notification. Compared
+                # against ``time.monotonic()`` in tick() below.
+                # TODO.md §H.2-M35.
+                self._play_time = time.monotonic()
+                self._play_wall = time.time()
+                title = self._title
+            # Clear all three properties—not just ACTIVE—so a future
+            # second resolver call that fails before re-writing them
+            # (network blip, _play_via_proxy crash) doesn't leak the prior
+            # session's URL/title into the next monitor cycle. The values the
+            # monitor needs are now snapshotted onto self.* fields. TODO.md §H.2-L29.
+            self._clear_props(
+                (
+                    _PROP_ACTIVE,
+                    _PROP_STREAM_URL,
+                    _PROP_RESUME_KEY,
+                    _PROP_RESUME_OFFSET,
+                    _PROP_STREAM_TITLE,
+                    _PROP_PLAYBACK_METADATA,
+                )
             )
-            self._title = _HOME_WINDOW.getProperty(_PROP_STREAM_TITLE)
-            self._state = PlaybackState.MONITORING
-            self._retry_count = 0
-            self._av_started = False
-            # ``time.monotonic()`` rather than ``time.time()`` so an NTP
-            # step that lands during the 30 s startup grace can't trip a
-            # false "playback never started" notification. Compared
-            # against ``time.monotonic()`` in tick() below.
-            # TODO.md §H.2-M35.
-            self._play_time = time.monotonic()
-            title = self._title
-        # Clear all three properties — not just ACTIVE — so a future
-        # second resolver call that fails before re-writing them
-        # (network blip, _play_via_proxy crash) doesn't leak the prior
-        # session's URL/title into the next monitor cycle. The values we
-        # need are now snapshotted onto self.* fields. TODO.md §H.2-L29.
-        self._clear_props(
-            (
-                _PROP_ACTIVE,
-                _PROP_STREAM_URL,
-                _PROP_RESUME_KEY,
-                _PROP_RESUME_OFFSET,
-                _PROP_STREAM_TITLE,
-            )
-        )
-        # Raise the persistent liveness flag now that we are monitoring this
-        # stream. Unlike ``_PROP_ACTIVE`` (consumed above), this stays set until
-        # onPlayBackStopped/Ended clears it, giving the plugin-process fallback
-        # submit worker a reliable cross-process "still playing" signal.
-        try:
-            _HOME_WINDOW.setProperty(_PROP_PLAYING, "true")
-        except _PLAYER_RUNTIME_ERRORS:
-            pass
+            # Raise the persistent liveness flag now that the service is monitoring this
+            # stream. Unlike ``_PROP_ACTIVE`` (consumed earlier), this stays set until
+            # onPlayBackStopped/Ended clears it, giving the plugin-process fallback
+            # submit worker a reliable cross-process "still playing" signal.
+            try:
+                _HOME_WINDOW.setProperty(_PROP_PLAYING, "true")
+            except _PLAYER_RUNTIME_ERRORS:
+                # GUI teardown can drop this optional flag; keep playback running.
+                pass
         xbmc.log(
-            "NZB-DAV: Service monitoring stream '{}'".format(title),
+            "NeNeTeePee-Stream-Kodi: Service monitoring stream '{}'".format(title),
             xbmc.LOGINFO,
         )
+        self._note_early_av_start()
+
+    def _note_early_av_start(self):
+        """Count a play whose onAVStarted fired before this tick adopted it.
+
+        Kodi can fire onAVStarted before the ~1 Hz tick adopts the session,
+        while the state is still IDLE, so onAVStarted ignores it. Latch
+        ``_av_started`` here too. Otherwise the startup grace stays armed for
+        the whole session, and when the player later stops without a stop
+        callback (for example the box going to sleep), it reports a false
+        "playback never started" and tears the session down.
+        """
+        with self._state_lock:
+            stream_url = self._stream_url
+            metadata = dict(self._playback_metadata)
+            generation = self._session_generation
+        try:
+            started = (
+                self.isPlayingVideo() is True and self.getPlayingFile() == stream_url
+            )
+        except _PLAYER_RUNTIME_ERRORS:
+            return
+        if not started:
+            return
+        with self._state_lock:
+            if (
+                generation != self._session_generation
+                or self._state != PlaybackState.MONITORING
+            ):
+                return
+            self._av_started = True
+            title = self._title
+            re_pause = rustyget_live_swap.note_av_started(self._live_swap)
+        xbmc.log(
+            "NeNeTeePee-Stream-Kodi: Playback already started for '{}'".format(title),
+            xbmc.LOGINFO,
+        )
+        from resources.lib.router_lastepisode import mark_last_episode_started
+
+        mark_last_episode_started(metadata)
+        if re_pause:
+            rustyget_live_swap.apply_post_swap_pause(self, xbmc)
 
     def onAVStarted(self):
         """Reset retry state when playback begins successfully."""
@@ -280,10 +386,17 @@ class NzbdavPlayer(xbmc.Player):
             self._av_started = True
             self._state = PlaybackState.MONITORING
             title = self._title
+            metadata = dict(self._playback_metadata)
+            re_pause = rustyget_live_swap.note_av_started(self._live_swap)
         xbmc.log(
-            "NZB-DAV: Playback started for '{}'".format(title),
+            "NeNeTeePee-Stream-Kodi: Playback started for '{}'".format(title),
             xbmc.LOGINFO,
         )
+        from resources.lib.router_lastepisode import mark_last_episode_started
+
+        mark_last_episode_started(metadata)
+        if re_pause:
+            rustyget_live_swap.apply_post_swap_pause(self, xbmc)
 
     def _clear_stream_properties(self):
         """Erase the IPC window properties for this stream.
@@ -299,10 +412,17 @@ class NzbdavPlayer(xbmc.Player):
         the in-process ``state["stop"]`` event the fallback submit worker waits
         on lives in the resolver/plugin process and can't be set from this
         service process. Clearing this shared window property lets that worker
-        abort its prewarm wait when the user stops/ends playback during the
+        cancel its prewarm wait when the user stops/ends playback during the
         standby-submit window. ``nzbdav.active`` is cleared as a belt-and-braces
         measure (it is normally already consumed by ``_check_active``).
         """
+        with self._state_lock:
+            self._playback_metadata = {}
+            self._session_generation += 1
+            if not playback_handoff.session_matches(
+                _HOME_WINDOW, self._playback_session
+            ):
+                return
         self._clear_props(
             (
                 _PROP_PLAYING,
@@ -311,14 +431,16 @@ class NzbdavPlayer(xbmc.Player):
                 _PROP_RESUME_KEY,
                 _PROP_RESUME_OFFSET,
                 _PROP_STREAM_TITLE,
+                _PROP_PLAYBACK_METADATA,
             )
         )
+        rustyget_live_swap.clear_ready_swap_if_set(_HOME_WINDOW)
 
-    def _enter_idle_and_clear(self):
+    def _enter_idle_and_clear(self, generation=None):
         """Transition to IDLE and clear the IPC properties (incl. liveness).
 
         Used by tick()'s terminal failure paths (never-started, retries
-        disabled, max retries reached, retry relaunch failed). Like the
+        turned off, max retries reached, retry relaunch failed). Like the
         onPlayBackStopped/Ended callbacks, this clears ``nzbdav.playing`` so the
         plugin-process fallback submit worker observes the session as dead and
         aborts its standby wait. ERROR is NOT terminal -- a retry that recovers
@@ -326,18 +448,31 @@ class NzbdavPlayer(xbmc.Player):
         only these end-of-the-line transitions clear it.
         """
         with self._state_lock:
+            if (
+                (generation is not None and generation != self._session_generation)
+                or _HOME_WINDOW.getProperty(_PROP_ACTIVE) == "true"
+                or not playback_handoff.session_matches(
+                    _HOME_WINDOW, self._playback_session
+                )
+            ):
+                return
             self._state = PlaybackState.IDLE
-        self._clear_stream_properties()
+            self._live_swap = rustyget_live_swap.new_player_swap_state()
+            self._clear_stream_properties()
 
-    def _save_stable_resume(self, resume_key, position, av_started):
+    def _save_stable_resume(
+        self, resume_key, position, av_started, duration=_DURATION_UNSET
+    ):
         """Persist the last position under the original source stream identity."""
         if not resume_key or not av_started or position <= 0.0:
             return
-        duration = None
-        try:
-            duration = self.getTotalTime()
-        except _PLAYER_RUNTIME_ERRORS:
-            pass
+        if duration is _DURATION_UNSET:
+            duration = None
+            try:
+                duration = self.getTotalTime()
+            except _PLAYER_RUNTIME_ERRORS:
+                # Unknown duration preserves a useful resume point without guessing.
+                pass
         try:
             resume_store.save_resume(resume_key, position, duration=duration)
         except _PLAYER_RUNTIME_ERRORS:
@@ -357,35 +492,66 @@ class NzbdavPlayer(xbmc.Player):
         with self._state_lock:
             if self._state == PlaybackState.IDLE:
                 return
+            if rustyget_live_swap.consume_swap_teardown(self._live_swap):
+                return
             self._state = PlaybackState.IDLE
             title = self._title
             resume_key = self._resume_key
             position = self._last_position
-            av_started = self._av_started
-        # Cleanup outside the lock — `_cleanup_proxy_session` calls
+            av_started = self._av_started or bool(self._live_swap["had_av_started"])
+            self._live_swap = rustyget_live_swap.new_player_swap_state()
+        # Cleanup outside the lock—`_cleanup_proxy_session` calls
         # `proxy.clear_sessions()` which kills ffmpeg processes; that
         # must not run while a Kodi callback thread holds the lock or
-        # the service tick will block waiting for ffmpeg to exit.
+        # the service tick blocks waiting for ffmpeg to exit.
         xbmc.log(
-            "NZB-DAV: Playback stopped for '{}'".format(title),
+            "NeNeTeePee-Stream-Kodi: Playback stopped for '{}'".format(title),
             xbmc.LOGINFO,
         )
         self._save_stable_resume(resume_key, position, av_started)
         self._cleanup_proxy_session()
         self._clear_stream_properties()
 
+    @staticmethod
+    def _mark_episode_completed(metadata):
+        """Flag the last picked episode as watched through to its end.
+
+        Feeds ``router_lastepisode.recall_stale_premiere``: a play that lands
+        on the season premiere right after this is the auto-fire misfire, not
+        a deliberate replay. Deliberately not called from onPlayBackStopped.
+        """
+        try:
+            from resources.lib.router_lastepisode import mark_last_episode_completed
+
+            mark_last_episode_completed(metadata)
+        except (ImportError,) + _PLAYER_RUNTIME_ERRORS as exc:
+            # Best effort: losing the flag only disables the one-shot
+            # premiere guard, never playback cleanup.
+            xbmc.log(
+                "NeNeTeePee-Stream-Kodi: Could not flag episode completed: "
+                "{}".format(type(exc).__name__),
+                xbmc.LOGDEBUG,
+            )
+
     def onPlayBackEnded(self):
         """Mark stream inactive when playback finishes naturally."""
         with self._state_lock:
             if self._state == PlaybackState.IDLE:
                 return
+            if rustyget_live_swap.consume_swap_teardown(self._live_swap):
+                return
             self._state = PlaybackState.IDLE
             title = self._title
             resume_key = self._resume_key
+            # Snapshot before _clear_stream_properties() empties it: this is
+            # the identity of the playback that actually ended.
+            metadata = dict(self._playback_metadata)
+            self._live_swap = rustyget_live_swap.new_player_swap_state()
         xbmc.log(
-            "NZB-DAV: Playback completed for '{}'".format(title),
+            "NeNeTeePee-Stream-Kodi: Playback completed for '{}'".format(title),
             xbmc.LOGINFO,
         )
+        self._mark_episode_completed(metadata)
         self._clear_stable_resume(resume_key)
         self._cleanup_proxy_session()
         self._clear_stream_properties()
@@ -393,51 +559,98 @@ class NzbdavPlayer(xbmc.Player):
     def onPlayBackError(self):
         """Transition to ERROR state. Dialogs are shown from tick().
 
-        Kodi player callbacks run on internal threads — showing a modal dialog
-        here could deadlock or freeze the UI. So we only set the state flag
+        Kodi player callbacks run on internal threads—showing a modal dialog
+        here could deadlock or freeze the UI. So this callback only sets the state flag
         and let tick() handle user notification on the service loop thread.
         """
         with self._state_lock:
             if self._state != PlaybackState.MONITORING:
                 return
             self._state = PlaybackState.ERROR
+            self._live_swap["teardown_until"] = 0.0
             title = self._title
             retry_count = self._retry_count
         xbmc.log(
-            "NZB-DAV: Playback error for '{}' (retry {})".format(title, retry_count),
+            ("NeNeTeePee-Stream-Kodi: Playback error for '{}' (retry {})").format(
+                title, retry_count
+            ),
             xbmc.LOGERROR,
         )
 
-    def onPlayBackSeek(self, time, seek_offset):
-        """Capture the new seek target immediately for retry resume.
-
-        A seek can fail before the 1 Hz service tick gets a chance to refresh
-        ``_last_position`` via ``getTime()``. Without this callback the retry
-        path falls back to the older saved position and appears to "jump
-        backwards" after a failed seek.
-        """
+    def onPlayBackPaused(self):
+        """Record pause state and flip finished live stream onto local file."""
         with self._state_lock:
             if self._state not in (PlaybackState.MONITORING, PlaybackState.ERROR):
                 return
-            try:
-                self._last_position = max(0.0, float(time))
-            except (TypeError, ValueError):
-                pos_failed = True
-            else:
-                pos_failed = False
-            title = self._title
-            position = self._last_position
-        if pos_failed:
+            if not rustyget_live_swap.is_rustyget_live_url(self._stream_url):
+                return
+            self._live_swap["paused"] = True
+        rustyget_live_swap.execute_live_swap(self, _HOME_WINDOW, xbmcgui, "pause")
+
+    def onPlayBackResumed(self):
+        """Clear pending live-swap re-pause when user resumes playback."""
+        with self._state_lock:
+            rustyget_live_swap.note_playback_resumed(self._live_swap)
+
+    def onPlayBackSeekChapter(self, chapter):
+        """Flip finished live stream onto local file on chapter seek."""
+        del chapter
+        rustyget_live_swap.execute_live_swap(
+            self, _HOME_WINDOW, xbmcgui, "seek_chapter"
+        )
+
+    def _handle_live_seek(self, seek_seconds, title):
+        swapped = rustyget_live_swap.execute_live_swap(
+            self, _HOME_WINDOW, xbmcgui, "seek", target_seconds=seek_seconds
+        )
+        if not swapped:
+            self._save_position()
+            xbmc.log(
+                (
+                    "NeNeTeePee-Stream-Kodi: Live seek requested for '{}' "
+                    "-> {:.1f}s (swap pending)"
+                ).format(title, seek_seconds),
+                xbmc.LOGINFO,
+            )
+
+    def _handle_regular_seek(self, raw_time, seek_offset, title):
+        try:
+            position = max(0.0, float(raw_time))
+        except (TypeError, ValueError):
             self._save_position()
             return
+        with self._state_lock:
+            if self._state not in (PlaybackState.MONITORING, PlaybackState.ERROR):
+                return
+            self._last_position = position
         xbmc.log(
-            "NZB-DAV: Playback seek for '{}' -> {:.0f}s (offset={:.0f}s)".format(
+            (
+                "NeNeTeePee-Stream-Kodi: Playback seek for '{}' -> "
+                "{:.0f}s (offset={:.0f}s)"
+            ).format(
                 title,
                 position,
                 float(seek_offset),
             ),
             xbmc.LOGINFO,
         )
+
+    def onPlayBackSeek(self, time, seek_offset):
+        """Capture seek target for retry resume or flip finished live stream."""
+        with self._state_lock:
+            if self._state not in (PlaybackState.MONITORING, PlaybackState.ERROR):
+                return
+            title = self._title
+            live_stream = rustyget_live_swap.is_rustyget_live_url(self._stream_url)
+            seek_seconds = (
+                rustyget_live_swap.seek_time_to_seconds(time, self._last_position)
+                if live_stream
+                else 0.0
+            )
+        if live_stream:
+            self._handle_live_seek(seek_seconds, title)
+            return
+        self._handle_regular_seek(time, seek_offset, title)
 
     def _save_position(self):
         """Save current playback position for resume on retry."""
@@ -448,21 +661,34 @@ class NzbdavPlayer(xbmc.Player):
                 return
         except _PLAYER_RUNTIME_ERRORS:
             return
+        try:
+            duration = float(self.getTotalTime())
+        except _PLAYER_RUNTIME_ERRORS:
+            duration = 0.0
         with self._state_lock:
-            self._last_position = position
+            if self._av_started or not self._live_swap["had_av_started"]:
+                self._last_position = position
+            if duration > 0:
+                self._last_duration = duration
 
     def _retry_playback(self, max_retries, retry_delay):
         """Attempt to resume playback from last known position."""
         with self._state_lock:
+            if not playback_handoff.session_matches(
+                _HOME_WINDOW, self._playback_session
+            ):
+                return False
             self._retry_count += 1
             self._state = PlaybackState.MONITORING
             title = self._title
             stream_url = self._stream_url
             position = self._last_position
             retry_count = self._retry_count
+            generation = self._session_generation
+            metadata = dict(self._playback_metadata)
 
         xbmc.log(
-            "NZB-DAV: Retrying '{}' from {:.0f}s ({}/{})".format(
+            "NeNeTeePee-Stream-Kodi: Retrying '{}' from {:.0f}s ({}/{})".format(
                 title,
                 position,
                 retry_count,
@@ -471,7 +697,7 @@ class NzbdavPlayer(xbmc.Player):
             xbmc.LOGINFO,
         )
         _notify(
-            "NZB-DAV",
+            "NeNeTeePee-Stream-Kodi",
             "Reconnecting ({}/{})...".format(retry_count, max_retries),
             5000,
         )
@@ -479,20 +705,39 @@ class NzbdavPlayer(xbmc.Player):
         if self._monitor.waitForAbort(retry_delay):
             return False
 
-        li = xbmcgui.ListItem(path=stream_url)
-        li.setProperty("StartOffset", str(position))
-        self.play(stream_url, li)
+        with self._state_lock:
+            if (
+                self._state == PlaybackState.IDLE
+                or generation != self._session_generation
+                or _HOME_WINDOW.getProperty(_PROP_ACTIVE) == "true"
+            ):
+                return False
+            try:
+                with playback_handoff.handoff(
+                    home=_HOME_WINDOW, expected_session=self._playback_session
+                ) as session:
+                    if session is None:
+                        return False
+                    li = xbmcgui.ListItem(path=stream_url)
+                    li.setProperty("StartOffset", str(position))
+                    playback_context.prepare_playback(
+                        li, metadata, home=_HOME_WINDOW, session_token=session
+                    )
+                    self.play(stream_url, li)
+            except _PLAYER_RUNTIME_ERRORS:
+                # The guard rolled back failed context; keep the service alive.
+                return False
 
         return self._await_playback_start()
 
     def _await_playback_start(self):
-        """Poll until the relaunched stream starts, fails, or abort (10s).
+        """Poll until the relaunched stream starts, fails, or the user cancels (10 s).
 
-        Returns True if playback is confirmed live, False on abort. When the
+        Returns True if playback is confirmed live, False on cancel. When the
         poll window elapses without a terminal transition the final state
         decides: anything other than ERROR is treated as a successful retry.
         """
-        # Wait for playback to start or fail (10s timeout)
+        # Wait for playback to start or fail (10 second timeout)
         for _ in range(20):
             with self._state_lock:
                 state = self._state
@@ -515,9 +760,10 @@ class NzbdavPlayer(xbmc.Player):
         State reads are all done under ``_state_lock`` so a Kodi
         callback (player thread) can't flip state mid-tick. The lock
         is released around long-running calls (``_save_position``,
-        ``_retry_playback``) — those re-acquire internally as needed.
+        ``_retry_playback``)—those re-acquire internally as needed.
         Closes TODO.md §H.2-H16.
         """
+        self._retire_replaced_session()
         self._check_active()
 
         with self._state_lock:
@@ -529,6 +775,7 @@ class NzbdavPlayer(xbmc.Player):
             return
 
         self._save_position()
+        rustyget_live_swap.check_tick_swap(self, _HOME_WINDOW, xbmcgui)
 
         with self._state_lock:
             state = self._state
@@ -538,6 +785,43 @@ class NzbdavPlayer(xbmc.Player):
             return
 
         self._handle_error_retry(retry_count, title)
+
+    def _retire_replaced_session(self):
+        """Retire local monitoring after another route commits a replacement.
+
+        StreamNZB and diagnostic direct playback do not publish ACTIVE. Their
+        committed session still retires old ERROR/retry state without clearing
+        the replacement's context or proxy. A pending reservation alone does not.
+        """
+        with playback_handoff.snapshot_guard() as locked:
+            if locked is False:
+                return
+            try:
+                current = playback_handoff.session_token(_HOME_WINDOW)
+            except _PLAYER_RUNTIME_ERRORS:
+                return
+            if not playback_handoff.session_matches(_HOME_WINDOW, current):
+                return
+            with self._state_lock:
+                if (
+                    self._state == PlaybackState.IDLE
+                    or current == self._playback_session
+                ):
+                    return
+                self._state = PlaybackState.IDLE
+                self._session_generation += 1
+                self._playback_metadata = {}
+                retired_session = self._playback_session
+                resume = (
+                    self._resume_key,
+                    self._last_position,
+                    self._av_started or bool(self._live_swap["had_av_started"]),
+                    self._last_duration,
+                )
+                self._live_swap = rustyget_live_swap.new_player_swap_state()
+        rustyget_live_swap.clear_swap_for_session(_HOME_WINDOW, retired_session)
+        self._save_stable_resume(*resume)
+        self._cleanup_proxy_session()
 
     def _handle_startup_grace(self):
         """Catch playback that never started; return True if handled terminally.
@@ -565,49 +849,119 @@ class NzbdavPlayer(xbmc.Player):
         if not in_startup_grace:
             return False
         elapsed = time.monotonic() - play_time
-        if elapsed <= 30 or self.isPlaying():
+        if elapsed <= 30:
+            return False
+        if self.isPlaying():
+            # Still playing past the grace window with no onAVStarted seen:
+            # the callback was missed, so latch the start now if this is our
+            # stream rather than keep the timeout armed for the whole session.
+            self._note_early_av_start()
             return False
 
         xbmc.log(
-            "NZB-DAV: Playback never started for '{}' after {:.0f}s".format(
-                title, elapsed
-            ),
+            (
+                "NeNeTeePee-Stream-Kodi: Playback never started for "
+                "'{}' after {:.0f}s"
+            ).format(title, elapsed),
             xbmc.LOGERROR,
         )
-        from resources.lib.i18n import addon_name as _addon_name
-        from resources.lib.i18n import string as _s
-
-        _notify(_addon_name(), _s(30121), 8000)
+        self._report_failure(30121)
         xbmc.PlayList(xbmc.PLAYLIST_VIDEO).clear()
         self._cleanup_proxy_session()
         self._enter_idle_and_clear()
         return True
 
+    def _report_failure(self, msg_id, *args):
+        """Explain a terminal playback failure in a dialog, off the tick thread.
+
+        The dialog is modal, so it runs on its own daemon thread: the ~1 Hz
+        tick must never block on it. If the thread can't start, fall back to
+        the old toast.
+        """
+        from resources.lib.i18n import addon_name as _addon_name
+        from resources.lib.i18n import fmt as _f
+
+        headline = _f(msg_id, *args)
+        with self._state_lock:
+            failure = (self._title, self._stream_url, self._play_wall)
+        try:
+            threading.Thread(
+                target=_show_player_failure,
+                args=(headline,) + failure,
+                name="nzbdav-playback-failure",
+                daemon=True,
+            ).start()
+        except RuntimeError:
+            _notify(_addon_name(), headline, 8000)
+
     def _handle_error_retry(self, retry_count, title):
         """Drive the ERROR-state retry decision (retry, give up, or relaunch)."""
+        with self._state_lock:
+            if not playback_handoff.session_matches(
+                _HOME_WINDOW, self._playback_session
+            ):
+                return
+            generation = self._session_generation
         enabled, max_retries, retry_delay = self._read_settings()
         if not enabled:
-            from resources.lib.i18n import addon_name as _addon_name
-            from resources.lib.i18n import string as _s
-
-            _notify(_addon_name(), _s(30115), 8000)
-            self._enter_idle_and_clear()
+            self._report_failure(30115)
+            self._enter_idle_and_clear(generation=generation)
             return
 
         if retry_count >= max_retries:
             xbmc.log(
-                "NZB-DAV: Max retries ({}) reached for '{}'".format(max_retries, title),
+                ("NeNeTeePee-Stream-Kodi: Max retries ({}) reached for '{}'").format(
+                    max_retries, title
+                ),
                 xbmc.LOGERROR,
             )
-            from resources.lib.i18n import addon_name as _addon_name
-            from resources.lib.i18n import fmt as _f
-
-            _notify(_addon_name(), _f(30116, max_retries), 8000)
-            self._enter_idle_and_clear()
+            self._report_failure(30116, max_retries)
+            self._enter_idle_and_clear(generation=generation)
             return
 
         if not self._retry_playback(max_retries, retry_delay):
-            self._enter_idle_and_clear()
+            self._enter_idle_and_clear(generation=generation)
+
+
+def _show_player_failure(headline, title, stream_url, since):
+    """Show why playback failed: Kodi's logged errors plus a file check.
+
+    For a local/mounted file (the NZBGet backend) it also checks the file
+    and its mount directly and offers to remount a share that is down.
+    """
+    from resources.lib import playback_diagnostics as diag
+    from resources.lib.i18n import addon_name as _addon_name
+    from resources.lib.i18n import fmt as _f
+
+    if xbmc.Monitor().abortRequested() is True:
+        return
+    try:
+        errors = diag.recent_kodi_errors(since) if since else []
+        diagnosis = diag.diagnose_file(stream_url)
+        text = "[CR]".join(
+            part for part in (headline, diag.failure_text(diagnosis, errors)) if part
+        )
+        xbmc.log(
+            "NeNeTeePee-Stream-Kodi: playback failed for '{}': {}".format(
+                title, text.replace("[CR]", " | ")
+            ),
+            xbmc.LOGERROR,
+        )
+        offer = diagnosis is not None and diagnosis.can_remount
+        if diag.show_failure_dialog(_addon_name(), text, remountable=offer):
+            ok, detail = diag.remount(diagnosis.mount)
+            message = (
+                _f(30622, diagnosis.mount.mountpoint)
+                if ok
+                else _f(30633, diagnosis.mount.mountpoint, detail)
+            )
+            xbmcgui.Dialog().ok(_addon_name(), message)
+    except Exception as error:  # pylint: disable=broad-except
+        xbmc.log(
+            "NeNeTeePee-Stream-Kodi: failure dialog error: {}".format(error),
+            xbmc.LOGWARNING,
+        )
+        _notify(_addon_name(), headline, 8000)
 
 
 def check_cache_warning(state):
@@ -637,7 +991,11 @@ def _clear_stale_ipc_properties():
         _PROP_RESUME_KEY,
         _PROP_RESUME_OFFSET,
         _PROP_STREAM_TITLE,
+        _PROP_PLAYBACK_METADATA,
         _PROP_PROXY_TOKEN,
+        rustyget_live_swap.LIVE_SWAP_PROPERTY,
+        playback_handoff.SESSION_PROPERTY,
+        playback_handoff.PENDING_PROPERTY,
     ):
         try:
             _HOME_WINDOW.clearProperty(stale_prop)
@@ -648,7 +1006,7 @@ def _clear_stale_ipc_properties():
 def _run_tick(player, consecutive_failures):
     """Run one player.tick(), absorbing crashes; return the failure streak.
 
-    A crash inside tick() used to kill the whole service, silently breaking
+    A crash inside tick() used to stop the whole service, silently breaking
     all future streams until Kodi restart. Absorb it so the loop keeps
     running. The full trace is rate-limited to the first failure of a streak;
     subsequent failures log a single line with the streak counter so a
@@ -661,17 +1019,28 @@ def _run_tick(player, consecutive_failures):
         consecutive_failures += 1
         if consecutive_failures == 1:
             xbmc.log(
-                "NZB-DAV: Unhandled exception in player.tick(): {} "
+                "NeNeTeePee-Stream-Kodi: Unhandled exception in player.tick(): {} "
                 "(reason=tick_exception)".format(e),
                 xbmc.LOGERROR,
             )
         else:
             xbmc.log(
-                "NZB-DAV: player.tick() still failing "
+                "NeNeTeePee-Stream-Kodi: player.tick() still failing "
                 "(streak={}, latest={})".format(consecutive_failures, e),
                 xbmc.LOGERROR,
             )
         return consecutive_failures
+
+
+def _check_tmdbhelper_database(guard):
+    """Let the guard add a table TMDbHelper's update left out; never raise."""
+    try:
+        guard.tick()
+    except Exception as e:  # pylint: disable=broad-except
+        xbmc.log(
+            "NeNeTeePee-Stream-Kodi: TMDbHelper database check failed: {}".format(e),
+            xbmc.LOGERROR,
+        )
 
 
 # Thin wrappers preserving the original proxy-helper signatures. They bind the
@@ -694,9 +1063,12 @@ def _shutdown_proxy(proxy):
 
 
 def main():
-    """Service entry point — runs for the lifetime of Kodi."""
+    """Service entry point—runs for the lifetime of Kodi."""
     monitor = xbmc.Monitor()
 
+    from resources.lib.player_installer import upgrade_installed_tmdbhelper_player
+
+    upgrade_installed_tmdbhelper_player()
     _clear_stale_ipc_properties()
 
     proxy = _start_proxy(monitor)
@@ -708,11 +1080,11 @@ def main():
     # running until the next prepare_stream call.
     player = NzbdavPlayer(proxy=proxy)
     xbmc.log(
-        "NZB-DAV: Service started (proxy on port {})".format(proxy.port),
+        "NeNeTeePee-Stream-Kodi: Service started (proxy on port {})".format(proxy.port),
         xbmc.LOGINFO,
     )
 
-    # Track consecutive tick failures so we can escalate a chronic bug
+    # Track consecutive tick failures to escalate a chronic bug
     # from "log once per tick" (flooding the log with the same trace) to
     # a one-shot "service is unhealthy, please file an issue" warning.
     consecutive_tick_failures = 0
@@ -721,6 +1093,10 @@ def main():
     cache_warn_state = {
         "last_mode": None,
     }
+
+    # TMDbHelper fails before it calls any player when its own update left a
+    # table out of its query database; see tmdbhelper_db_guard.
+    tmdbhelper_guard = _TmdbHelperGuard()
 
     while not monitor.abortRequested():
         if monitor.waitForAbort(1):
@@ -733,14 +1109,16 @@ def main():
         except Exception as e:  # pylint: disable=broad-except
             # Never let a settings-read glitch take down the service loop.
             xbmc.log(
-                "NZB-DAV: cache warning check failed: {}".format(e),
+                "NeNeTeePee-Stream-Kodi: cache warning check failed: {}".format(e),
                 xbmc.LOGERROR,
             )
+
+        _check_tmdbhelper_database(tmdbhelper_guard)
 
         consecutive_tick_failures = _run_tick(player, consecutive_tick_failures)
 
     _shutdown_proxy(proxy)
-    xbmc.log("NZB-DAV: Service stopped", xbmc.LOGINFO)
+    xbmc.log("NeNeTeePee-Stream-Kodi: Service stopped", xbmc.LOGINFO)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 nzbdav contributors
 
-"""Resolve a show's TheTVDB id from a TMDB id / IMDb id via the TMDB API.
+"""Resolve TVDB series IDs and IMDb movie IDs through the TMDB API.
 
 TMDBHelper normally hands us the series TVDB id for free through the
 ``{tvdb}`` player token, but the in-addon search path (and the rare case
@@ -15,6 +15,7 @@ Successful lookups are cached on disk because TVDB ids never change.
 """
 
 import json
+import re
 
 import xbmc
 import xbmcaddon
@@ -37,7 +38,7 @@ def _get_tmdb_api_key(settings_getter):
 
     Reads ONLY through the supplied ``settings_getter`` (which, on the
     RunScript/script-play path, is ``router._get_script_setting`` reading
-    settings.xml off disk). It must never touch ``xbmcaddon.Addon`` — that
+    settings.xml off disk). It must never call ``xbmcaddon.Addon``—that
     binding can SIGSEGV CoreELEC in the script context (see
     ``webdav._get_settings``), and ``resolve_tvdb_id`` runs on that path.
 
@@ -57,9 +58,9 @@ def _cache_path():
     import os
 
     # Resolve the profile dir via special:// rather than
-    # xbmcaddon.Addon(...).getAddonInfo("profile"): resolve_tvdb_id can run in
+    # xbmcaddon.Addon().getAddonInfo("profile"): resolve_tvdb_id can run in
     # the RunScript/script-play path (script_player -> _search_all_providers),
-    # where the codebase deliberately avoids xbmcaddon.Addon — repeated/odd
+    # where the codebase deliberately avoids xbmcaddon.Addon—repeated/odd
     # binding use there can SIGSEGV CoreELEC (see webdav._get_settings and
     # router._get_script_setting). xbmcvfs.translatePath needs no Addon handle.
     profile = xbmcvfs.translatePath("special://profile/addon_data/plugin.video.nzbdav")
@@ -69,7 +70,7 @@ def _cache_path():
 
 
 def _load_file_cache():
-    # A disk cache must never break a search — swallow any path/IO/parse error.
+    # A disk cache must never break a search—swallow any path/IO/parse error.
     try:
         with open(_cache_path(), "r") as handle:
             data = json.load(handle)
@@ -176,13 +177,13 @@ def _resolve_tvdb_via_api(http_get, key, tmdb_id, imdb):
         return _tvdb_from_external_ids(payload)
     except Exception as error:  # pylint: disable=broad-except
         # HTTPError/URLError str() can echo the failing URL, which embeds the
-        # TMDB api_key — redact before logging (same defense as hydra/prowlarr).
+        # TMDB api_key—redact before logging (same defense as hydra/prowlarr).
         from resources.lib.http_util import redact_text
 
         xbmc.log(
-            "NZB-DAV: TVDB resolve failed for tmdb={} imdb={}: {}".format(
-                tmdb_id or "-", imdb or "-", redact_text(str(error))
-            ),
+            (
+                "NeNeTeePee-Stream-Kodi: TVDB resolve failed for tmdb={} imdb={}: {}"
+            ).format(tmdb_id or "-", imdb or "-", redact_text(str(error))),
             xbmc.LOGDEBUG,
         )
         return ""
@@ -224,3 +225,41 @@ def resolve_tvdb_id(
     tvdb = _resolve_tvdb_via_api(http_get, key, tmdb_id, imdb)
     _store_tvdb(store, cache_key, tvdb, use_file)
     return tvdb
+
+
+def resolve_movie_imdb_id(tmdb_id, settings_getter=None, http_get=None, cache=None):
+    """Convert a TMDB movie ID to IMDb for indexers; retain title fallback on failure.
+
+    Movie and TV numeric TMDB IDs occupy separate namespaces, so their cache
+    keys must also be separate. Use the same optional TMDB key as TV lookups.
+    """
+    tmdb_id = str(tmdb_id or "").strip()
+    if not re.fullmatch(r"[0-9]+", tmdb_id):
+        return ""
+    cache_key = "movie:tmdb:" + tmdb_id
+    use_file = cache is None
+    store = _load_file_cache() if use_file else cache
+    cached = store.get(cache_key)
+    if isinstance(cached, str) and re.fullmatch(r"tt[0-9]+", cached):
+        return cached
+    key = _api_key_or_empty(settings_getter)
+    if not key:
+        return ""
+    try:
+        payload = _query(
+            _resolve_http_get(http_get), "/movie/{}/external_ids".format(tmdb_id), key
+        )
+        imdb = payload.get("imdb_id") if isinstance(payload, dict) else None
+        if isinstance(imdb, str) and re.fullmatch(r"tt[0-9]+", imdb):
+            _store_tvdb(store, cache_key, imdb, use_file)
+            return imdb
+    except Exception as error:  # pylint: disable=broad-except
+        from resources.lib.http_util import redact_text
+
+        xbmc.log(
+            ("NeNeTeePee-Stream-Kodi: movie ID lookup failed: {}").format(
+                redact_text(str(error))
+            ),
+            xbmc.LOGDEBUG,
+        )
+    return ""

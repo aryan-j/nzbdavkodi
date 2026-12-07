@@ -23,15 +23,13 @@ class _DispatchMixin:  # pylint: disable=too-few-public-methods
         A byte-by-byte != short-circuits on the first differing byte and leaks
         timing info about the secret that authorizes outbound HTTP from the
         loopback service. hmac.compare_digest rejects type mismatches, so coerce
-        both sides to str("") if None.
+        a missing header to str(""). Fails closed when the server has no token.
         """
         expected_token = getattr(self.server, "prepare_token", "")
-        supplied_token = self.headers.get(_sp._PREPARE_TOKEN_HEADER)
-        if expected_token and not _sp.hmac.compare_digest(
-            supplied_token or "", expected_token or ""
-        ):
+        if not expected_token:
             return False
-        return True
+        supplied_token = self.headers.get(_sp._PREPARE_TOKEN_HEADER)
+        return _sp.hmac.compare_digest(supplied_token or "", expected_token)
 
     def _read_json_post_body(self):
         """Read + JSON-parse a POST body, returning a dict or None.
@@ -77,7 +75,7 @@ class _DispatchMixin:  # pylint: disable=too-few-public-methods
             self.end_headers()
             self.wfile.write(resp)
         except (BrokenPipeError, ConnectionResetError, OSError) as e:
-            # Plugin client gave up before we finished — most likely the
+            # Plugin client gave up before the handler finished—most likely the
             # 60 s urlopen timeout in ``prepare_stream_via_service``
             # firing while a slow ``_prepare_tempfile_faststart`` remux
             # was still running server-side. The session is now an
@@ -90,7 +88,7 @@ class _DispatchMixin:  # pylint: disable=too-few-public-methods
             if session_id is not None:
                 proxy.cleanup_session_by_id(session_id)
             _sp.xbmc.log(
-                "NZB-DAV: /prepare client disconnected before response "
+                "NeNeTeePee-Stream-Kodi: /prepare client disconnected before response "
                 "write; cleaned up session={} (reason={})".format(
                     session_id, e.__class__.__name__
                 ),
@@ -147,9 +145,10 @@ class _DispatchMixin:  # pylint: disable=too-few-public-methods
             return None
         except Exception as e:  # noqa: BLE001 — keep loopback handler alive
             _sp.xbmc.log(
-                "NZB-DAV: /prepare failed: {} (reason=prepare_exception)".format(
-                    _sp._redact_text(e)
-                ),
+                (
+                    "NeNeTeePee-Stream-Kodi: /prepare failed: {} "
+                    "(reason=prepare_exception)"
+                ).format(_sp._redact_text(e)),
                 _sp.xbmc.LOGERROR,
             )
             try:
@@ -193,7 +192,7 @@ class _DispatchMixin:  # pylint: disable=too-few-public-methods
         """Merge late-adopted fallback sources into a live session (auth'd).
 
         The fallback submit worker keeps adopting alternate copies for ~tens of
-        seconds after playback starts — after the one-shot /prepare snapshot.
+        seconds after playback starts—after the one-shot /prepare snapshot.
         This sibling endpoint lets the resolver push those late arrivals into
         the live session so the cutover has something to switch to. Mirrors the
         /prepare auth + body validation exactly.
@@ -344,7 +343,7 @@ class _DispatchMixin:  # pylint: disable=too-few-public-methods
             self._release_stream_context(ctx)
 
     def _handle_hls(self, path):
-        """Dispatch an /hls/<session>/... GET to playlist, init, or
+        """Dispatch an /hls/<session>/<resource> GET to playlist, init, or
         segment. Enforces strict extension↔ctx-mode validation so a
         request with the wrong extension for the session's segment
         format returns 404 rather than being silently served.

@@ -12,6 +12,7 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 import xbmc
 import xbmcaddon
 
+from resources.lib import search_progress
 from resources.lib.http_util import (
     calculate_age as _calculate_age,
 )
@@ -31,6 +32,7 @@ from resources.lib.http_util import (
     redact_url as _redact_url,
 )
 from resources.lib.indexer_store import load_indexers
+from resources.lib.newznab_attrs import direct_media_links, post_details
 from resources.lib.newznab_caps import normalize_api_endpoint
 from resources.lib.search_planner import plan_newznab_search
 from resources.lib.xml_safety import ParseError as _XmlParseError
@@ -79,9 +81,10 @@ def _configured_preset(addon, indexer_id, label, default_url):
     api_key = _setting_text(addon, "direct_indexer_{}_api_key".format(indexer_id))
     if not url or not api_key:
         xbmc.log(
-            "NZB-DAV: Direct indexer {} enabled without URL/API key; skipping".format(
-                label
-            ),
+            (
+                "NeNeTeePee-Stream-Kodi: Direct indexer {} enabled "
+                "without URL/API key; skipping"
+            ).format(label),
             xbmc.LOGDEBUG,
         )
         return None
@@ -102,9 +105,10 @@ def _configured_custom(addon, slot_id):
     api_key = _setting_text(addon, "direct_indexer_{}_api_key".format(slot_id))
     if not name or not url or not api_key:
         xbmc.log(
-            "NZB-DAV: Direct indexer {} missing name, URL, or API key; skipping".format(
-                slot_id
-            ),
+            (
+                "NeNeTeePee-Stream-Kodi: Direct indexer {} missing "
+                "name, URL, or API key; skipping"
+            ).format(slot_id),
             xbmc.LOGDEBUG,
         )
         return None
@@ -242,14 +246,14 @@ def _apply_enclosure_fallback(item, link, size):
     )
 
 
-def _build_result(item, fallback_indexer):
+def _build_result(item, fallback_indexer, configured=None):
     title = _get_text(item, "title")
     link = _get_text(item, "link")
     pubdate = _get_text(item, "pubDate")
     size, attr_indexer = _parse_newznab_attrs(item)
     indexer = attr_indexer or _source_hostname(item) or fallback_indexer
     link, size = _apply_enclosure_fallback(item, link, size)
-    return {
+    result = {
         "title": title or "",
         "link": link or "",
         "size": size,
@@ -257,15 +261,33 @@ def _build_result(item, fallback_indexer):
         "pubdate": pubdate or "",
         "age": _calculate_age(pubdate) if pubdate else "",
     }
+    result.update(post_details(item))
+    if isinstance(configured, dict):
+        # The calls for the release's NFO and MediaInfo (``nfo_audio``): the
+        # add-on holds this indexer's key, so it can ask by release id.
+        result.update(
+            direct_media_links(
+                item,
+                normalize_api_endpoint(configured.get("api_url", "")),
+                configured.get("api_key", ""),
+            )
+        )
+    return result
 
 
-def parse_results(xml_text, fallback_indexer):
-    """Parse Newznab XML into the existing normalized result shape."""
+def parse_results(xml_text, fallback_indexer, indexer=None):
+    """Parse Newznab XML into the existing normalized result shape.
+
+    ``indexer`` is the configured indexer the reply came from: with it, each
+    result also carries the calls for its NFO and MediaInfo.
+    """
     try:
         root = _safe_fromstring(xml_text)
     except (_XmlParseError, _UnsafeXmlError, TypeError) as error:
         xbmc.log(
-            "NZB-DAV: Failed to parse direct indexer XML: {}".format(error),
+            ("NeNeTeePee-Stream-Kodi: Failed to parse direct indexer XML: {}").format(
+                error
+            ),
             xbmc.LOGERROR,
         )
         return [], "Direct indexer returned an invalid response: {}".format(error)
@@ -273,7 +295,9 @@ def parse_results(xml_text, fallback_indexer):
     if root.tag != "rss":
         return [], "Direct indexer returned an invalid response: expected RSS feed"
 
-    return [_build_result(item, fallback_indexer) for item in root.iter("item")], None
+    return [
+        _build_result(item, fallback_indexer, indexer) for item in root.iter("item")
+    ], None
 
 
 def _coerce_max_results(raw):
@@ -368,7 +392,7 @@ def _run_indexer_fanout(indexers, worker, timeout_seconds=None):
 def _fetch_indexer(indexer, params, error_prefix):
     url = build_search_url(indexer["api_url"], params)
     xbmc.log(
-        "NZB-DAV: Direct indexer {} search URL: {}".format(
+        "NeNeTeePee-Stream-Kodi: Direct indexer {} search URL: {}".format(
             indexer["label"], _redact_url(url)
         ),
         xbmc.LOGDEBUG,
@@ -377,7 +401,9 @@ def _fetch_indexer(indexer, params, error_prefix):
         return _http_get(url, timeout=15), None
     except _DIRECT_REQUEST_ERRORS as error:
         xbmc.log(
-            "NZB-DAV: {}: {}".format(error_prefix, _redact_text(str(error))),
+            ("NeNeTeePee-Stream-Kodi: {}: {}").format(
+                error_prefix, _redact_text(str(error))
+            ),
             xbmc.LOGERROR,
         )
         return None, _indexer_unavailable_error(indexer, error)
@@ -387,7 +413,7 @@ def _fetch_and_parse(indexer, params, error_prefix):
     xml_text, request_error = _fetch_indexer(indexer, params, error_prefix)
     if request_error:
         return None, request_error
-    results, parse_error = parse_results(xml_text, indexer["label"])
+    results, parse_error = parse_results(xml_text, indexer["label"], indexer)
     if parse_error:
         return None, parse_error
     return results, None
@@ -410,9 +436,10 @@ def _search_one_indexer(indexer, query, max_results):
     params = plan.primary
     if not params:
         xbmc.log(
-            "NZB-DAV: Direct indexer {} has no supported search query; skipping".format(
-                indexer["label"]
-            ),
+            (
+                "NeNeTeePee-Stream-Kodi: Direct indexer {} has no "
+                "supported search query; skipping"
+            ).format(indexer["label"]),
             xbmc.LOGDEBUG,
         )
         return [], None
@@ -436,12 +463,32 @@ def _search_one_indexer(indexer, query, max_results):
     return results, None
 
 
+def _report_indexer(indexer, results, error, seconds=None):
+    """Tell the search progress window how one indexer answered."""
+    search_progress.indexer_report(
+        [
+            {
+                "name": str(indexer.get("label") or ""),
+                "ok": not error,
+                "count": len(results or []),
+                "ms": None if seconds is None else int(seconds * 1000),
+                "error": error or "",
+            }
+        ]
+    )
+
+
 def search_direct_indexers(
     query,
     indexers=None,
     max_results=None,
+    outcome=None,
 ):
-    """Search all configured direct Newznab indexers."""
+    """Search all configured direct Newznab indexers.
+
+    ``outcome`` (optional dict) gets ``"complete"``: False when any indexer
+    failed, even though the rows from the others are still returned.
+    """
     indexers = get_configured_indexers() if indexers is None else indexers
     if not indexers:
         return [], None
@@ -453,15 +500,25 @@ def search_direct_indexers(
     errors = []
 
     def worker(indexer):
-        return _search_one_indexer(indexer, query, max_results)
+        started = time.monotonic()
+        results, error = _search_one_indexer(indexer, query, max_results)
+        _report_indexer(indexer, results, error, time.monotonic() - started)
+        return results, error
 
-    for _indexer, results, error in _run_indexer_fanout(indexers, worker):
+    search_progress.indexers_expected(
+        [str(indexer.get("label") or "") for indexer in indexers]
+    )
+    for indexer, results, error in _run_indexer_fanout(indexers, worker):
         if error:
+            # Also the one that timed out, whose worker has not reported.
+            _report_indexer(indexer, None, error)
             errors.append(error)
-            xbmc.log("NZB-DAV: {}".format(error), xbmc.LOGWARNING)
+            xbmc.log("NeNeTeePee-Stream-Kodi: {}".format(error), xbmc.LOGWARNING)
             continue
         all_results.extend(results)
 
+    if outcome is not None:
+        outcome["complete"] = not errors
     if not all_results and errors:
         return [], errors[0]
     return all_results, None
@@ -488,7 +545,7 @@ def test_configured_indexers():
         if error:
             errors.append(error)
             xbmc.log(
-                "NZB-DAV: Direct indexer caps error for {}: {}".format(
+                "NeNeTeePee-Stream-Kodi: Direct indexer caps error for {}: {}".format(
                     indexer["label"], _redact_text(error)
                 ),
                 xbmc.LOGWARNING,

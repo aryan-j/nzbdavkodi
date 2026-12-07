@@ -3,12 +3,14 @@
 
 """NZBHydra2 Newznab API client."""
 
+import time
 from datetime import datetime, timezone
 from urllib.parse import urlencode, urlparse
 
 import xbmc
 import xbmcaddon
 
+from resources.lib import hydra_history, search_progress
 from resources.lib.http_util import (
     calculate_age as _calculate_age,
 )
@@ -25,15 +27,17 @@ from resources.lib.http_util import (
     http_get as _http_get,
 )
 from resources.lib.indexer_store import load_provider_caps, save_provider_caps
+from resources.lib.newznab_attrs import media_ref_link, nfo_link, post_details
 from resources.lib.newznab_caps import fetch_caps
 from resources.lib.search_planner import SearchQuery, plan_newznab_search
 
 NEWZNAB_NS = "http://www.newznab.com/DTD/2010/feeds/attributes/"
+_SEARCH_UPLOADS_KEY = "_hydra_search_uploads"
 
 # settings.xml schema default. Injected settings getters (_get_script_setting
 # and the main-thread snapshots the NZBGet dupe loader is built with) read the
 # raw profile XML, where a setting left at its DISPLAYED default is simply
-# absent -- they return the fallback we pass. The live-Kodi branch returns the
+# absent -- they return the fallback the caller passes. The live-Kodi branch returns the
 # schema default, so mirror it here (same pattern as nzbget_api._DEFAULT_URL)
 # or a default-URL Hydra setup silently loses every hydra_url-gated feature
 # when read through a getter.
@@ -54,15 +58,15 @@ def _addon():
 
     ``router_search`` imports this module at module scope (for
     ``_DEFAULT_HYDRA_URL``), so importing hydra must be side-effect free: a
-    module-scope ``xbmcaddon.Addon(...)`` would hit the Kodi settings API
-    during import in RunScript/early-GUI contexts that deliberately defer it
+    module-scope ``xbmcaddon.Addon()`` would hit the Kodi settings API
+    during import in RunScript and early GUI contexts that deliberately defer it
     until a safe getter path is chosen.
     """
     return xbmcaddon.Addon("plugin.video.nzbdav")
 
 
 # _format_request_error, _get_text, _calculate_age imported from
-# resources.lib.http_util above; definitions removed to eliminate
+# resources.lib.http_util (imported earlier); definitions removed to eliminate
 # hydra.py ↔ prowlarr.py duplication.
 
 
@@ -77,14 +81,14 @@ def _get_settings(settings_getter=None):
     ``_DEFAULT_HYDRA_URL``) so a URL left at its displayed default reads the
     same through a raw-XML getter as through the live Kodi settings layer.
     """
-    if settings_getter is not None:
-        configured_url = settings_getter("hydra_url", _DEFAULT_HYDRA_URL).rstrip("/")
-        api_key = settings_getter("hydra_api_key", "")
-        return configured_url, api_key
-
-    addon = _addon()
-    configured_url = addon.getSetting("hydra_url").rstrip("/")
-    api_key = addon.getSetting("hydra_api_key")
+    if settings_getter is None:
+        # Disk read, not the xbmcaddon binding: the fallback candidate
+        # loader re-runs Hydra searches on worker threads, where
+        # concurrent binding reads race Kodi's lazy settings load
+        # (TinyXML SIGSEGV, gdb-confirmed on the extreme harness).
+        from resources.lib.router import _get_script_setting as settings_getter
+    configured_url = settings_getter("hydra_url", _DEFAULT_HYDRA_URL).rstrip("/")
+    api_key = settings_getter("hydra_api_key", "")
     return configured_url, api_key
 
 
@@ -132,7 +136,9 @@ def _get_hydra_caps_for_search(base_url, api_key):
     refreshed_caps, error = refresh_hydra_caps(base_url, api_key)
     if error:
         xbmc.log(
-            "NZB-DAV: Hydra caps refresh failed before search: {}".format(error),
+            (
+                "NeNeTeePee-Stream-Kodi: Hydra caps refresh failed before search: {}"
+            ).format(error),
             xbmc.LOGDEBUG,
         )
         return {}, False
@@ -147,12 +153,14 @@ def _fetch_hydra_xml(request_url, error_prefix):
         # URLError falls under OSError in _HYDRA_REQUEST_ERRORS.
         # HTTPError/URLError str() can echo the failing URL (which embeds
         # the indexer's apikey query param) back into the log. Redact
-        # before logging — same defense as the prowlarr fallback path.
+        # before logging—same defense as the prowlarr fallback path.
         # TODO.md §H.2-H2e / §H.3.
         from resources.lib.http_util import redact_text
 
         xbmc.log(
-            "NZB-DAV: {}: {}".format(error_prefix, redact_text(str(error))),
+            ("NeNeTeePee-Stream-Kodi: {}: {}").format(
+                error_prefix, redact_text(str(error))
+            ),
             xbmc.LOGERROR,
         )
         return None, _hydra_unavailable_error(error)
@@ -180,7 +188,7 @@ def _legacy_hydra_title_fallback(primary, title):
         return None
 
     fallback = dict(primary)
-    # Strip BOTH ids — a title-broadening retry that keeps the failing
+    # Strip BOTH ids—a title-broadening retry that keeps the failing
     # tvdbid/imdbid stays just as constrained and returns the same empty
     # result (issue #318). Mirrors the Prowlarr fallback.
     fallback.pop("tvdbid", None)
@@ -188,7 +196,7 @@ def _legacy_hydra_title_fallback(primary, title):
     # Clean the raw caller title here too (#294): this fallback is built in
     # hydra (not via plan_newznab_search), so it bypasses the planner-level
     # clean_search_query and would otherwise re-send a literal '&' the primary
-    # query already stripped — a term no release name carries.
+    # query already stripped—a term no release name carries.
     fallback["q"] = _clean_search_query(title)
     return fallback
 
@@ -199,12 +207,12 @@ def _resolve_max_results(settings_getter):
     `max_results` is exposed via Kodi's number input but the addon also
     ships with old user profiles that may have the setting as a non-
     numeric string (legacy text input, hand-edited XML). Guard the int
-    conversion + clamp to a sensible range — TODO.md §H.2-M20 / §H.3.
+    conversion + clamp to a sensible range—TODO.md §H.2-M20 / §H.3.
     """
-    if settings_getter is not None:
-        raw_max = settings_getter("max_results", "25")
-    else:
-        raw_max = _addon().getSetting("max_results")
+    if settings_getter is None:
+        # Disk read, not the xbmcaddon binding (see _get_settings).
+        from resources.lib.router import _get_script_setting as settings_getter
+    raw_max = settings_getter("max_results", "25")
     try:
         max_results = int(raw_max) if raw_max not in (None, "") else 25
     except (TypeError, ValueError):
@@ -227,12 +235,17 @@ def _select_hydra_fallback(plan, title, has_provider_caps):
 def _run_hydra_fallback(base_url, fallback, redact_url):
     """Run a fallback Hydra query and return (results, error)."""
     xbmc.log(
-        "NZB-DAV: No results with primary Hydra query, retrying fallback",
+        (
+            "NeNeTeePee-Stream-Kodi: No results with primary Hydra "
+            "query, retrying fallback"
+        ),
         xbmc.LOGINFO,
     )
     fallback_url = _search_url(base_url, fallback)
     xbmc.log(
-        "NZB-DAV: Hydra fallback URL: {}".format(redact_url(fallback_url)),
+        ("NeNeTeePee-Stream-Kodi: Hydra fallback URL: {}").format(
+            redact_url(fallback_url)
+        ),
         xbmc.LOGDEBUG,
     )
     return _fetch_planned_hydra_results(
@@ -246,9 +259,14 @@ def _fetch_hydra_with_fallback(base_url, plan, title, has_provider_caps):
 
     primary_url = _search_url(base_url, plan.primary)
     xbmc.log(
-        "NZB-DAV: Hydra search URL: {}".format(redact_url(primary_url)), xbmc.LOGDEBUG
+        ("NeNeTeePee-Stream-Kodi: Hydra search URL: {}").format(
+            redact_url(primary_url)
+        ),
+        xbmc.LOGDEBUG,
     )
 
+    started = time.monotonic()
+    sent = plan.primary
     results, error = _fetch_planned_hydra_results(
         base_url, plan.primary, "Hydra search request failed"
     )
@@ -257,9 +275,14 @@ def _fetch_hydra_with_fallback(base_url, plan, title, has_provider_caps):
 
     fallback = _select_hydra_fallback(plan, title, has_provider_caps)
     if not results and fallback:
+        search_progress.search_retry()
+        started = time.monotonic()
+        sent = fallback
         results, error = _run_hydra_fallback(base_url, fallback, redact_url)
         if error:
             return [], error
+    # For the search progress window: which indexers answered, and how.
+    hydra_history.report_indexers(base_url, sent, time.monotonic() - started)
     return results, None
 
 
@@ -267,7 +290,10 @@ def _execute_hydra_plan(base_url, plan, title, has_provider_caps):
     """Run a planned Hydra search, logging the skip/result outcome."""
     if not plan.primary:
         xbmc.log(
-            "NZB-DAV: Hydra search skipped: no supported query for '{}'".format(title),
+            (
+                "NeNeTeePee-Stream-Kodi: Hydra search skipped: no "
+                "supported query for '{}'"
+            ).format(title),
             xbmc.LOGINFO,
         )
         return [], None
@@ -278,8 +304,11 @@ def _execute_hydra_plan(base_url, plan, title, has_provider_caps):
     if error:
         return [], error
 
+    _cache_search_uploads(results)
     xbmc.log(
-        "NZB-DAV: Hydra returned {} results for '{}'".format(len(results), title),
+        ("NeNeTeePee-Stream-Kodi: Hydra returned {} results for '{}'").format(
+            len(results), title
+        ),
         xbmc.LOGINFO,
     )
     return results, None
@@ -291,7 +320,8 @@ def _read_hydra_settings(settings_getter):
         base_url, api_key = _get_settings(settings_getter)
     except _HYDRA_REQUEST_ERRORS as error:
         xbmc.log(
-            "NZB-DAV: Failed to read Hydra settings: {}".format(error), xbmc.LOGERROR
+            ("NeNeTeePee-Stream-Kodi: Failed to read Hydra settings: {}").format(error),
+            xbmc.LOGERROR,
         )
         return "", "", "Failed to read NZBHydra settings"
     return base_url, api_key, None
@@ -371,13 +401,17 @@ def parse_results(xml_text):
 def _fetch_hydra_internal_search(base_url, title):
     """POST to Hydra's internal search API and return its raw search results.
 
+    Hydra protects its internal API with an XSRF check even when its own
+    authentication is off: a POST without the token is refused with 403 and
+    a ``HYDRA-XSRF-TOKEN`` cookie. The request is then retried once with that
+    token echoed back (cookie + ``X-XSRF-TOKEN`` header), the way Hydra's web
+    UI does it.
+
     Returns a list of raw result dicts (empty on any network/parse failure).
     """
     import json as _json
     from urllib.error import HTTPError as _HTTPError
     from urllib.error import URLError as _URLError
-    from urllib.request import Request as _Request
-    from urllib.request import urlopen as _urlopen
 
     payload = {
         "query": title,
@@ -386,29 +420,58 @@ def _fetch_hydra_internal_search(base_url, title):
         "loadAll": True,
     }
     body = _json.dumps(payload).encode("utf-8")
-    request = _Request(
-        "{}/internalapi/search".format(base_url),
-        data=body,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
+    url = "{}/internalapi/search".format(base_url)
     try:
-        # nosemgrep
-        with _urlopen(request, timeout=30) as response:  # nosec B310
-            data = _json.load(response)
+        try:
+            data = _post_internal_json(url, body)
+        except _HTTPError as error:
+            token = _xsrf_token(error)
+            if error.code != 403 or not token:
+                raise
+            data = _post_internal_json(url, body, token)
     except (_HTTPError, _URLError, OSError, ValueError) as error:
         xbmc.log(
-            "NZB-DAV: Hydra duplicate-uploads lookup failed: {}".format(
+            "NeNeTeePee-Stream-Kodi: Hydra duplicate-uploads lookup failed: {}".format(
                 _format_request_error(error)
             ),
             xbmc.LOGDEBUG,
         )
         return []
-
     if not isinstance(data, dict):
         return []
     search_results = data.get("searchResults", [])
     return search_results if isinstance(search_results, list) else []
+
+
+# Hydra's XSRF cookie; its value goes back as the X-XSRF-TOKEN header.
+_HYDRA_XSRF_COOKIE = "HYDRA-XSRF-TOKEN"
+
+
+def _xsrf_token(error):
+    """The ``HYDRA-XSRF-TOKEN`` value a refused request was handed, or ""."""
+    headers = getattr(error, "headers", None)
+    cookies = headers.get_all("Set-Cookie") if headers is not None else None
+    for cookie in cookies or ():
+        name, _, rest = str(cookie).partition("=")
+        if name.strip() == _HYDRA_XSRF_COOKIE:
+            return rest.split(";", 1)[0].strip()
+    return ""
+
+
+def _post_internal_json(url, body, xsrf_token=None):
+    """POST ``body`` as JSON to Hydra's internal API and decode the answer."""
+    import json as _json
+    from urllib.request import Request as _Request
+    from urllib.request import urlopen as _urlopen
+
+    headers = {"Content-Type": "application/json"}
+    if xsrf_token:
+        headers["Cookie"] = "{}={}".format(_HYDRA_XSRF_COOKIE, xsrf_token)
+        headers["X-XSRF-TOKEN"] = xsrf_token
+    request = _Request(url, data=body, headers=headers, method="POST")
+    # nosemgrep
+    with _urlopen(request, timeout=30) as response:  # nosec B310
+        return _json.load(response)
 
 
 def _duplicate_upload_from_raw(raw, title, picked_link):
@@ -426,7 +489,7 @@ def _duplicate_upload_from_raw(raw, title, picked_link):
     # Hydra's internal API uses different field names than the public
     # Newznab one. Normalize back into the addon's standard result
     # shape so downstream filter/profile/peer code is unchanged.
-    return {
+    upload = {
         "title": raw.get("title", ""),
         "link": link,
         "size": raw.get("size", "") or "",
@@ -434,40 +497,85 @@ def _duplicate_upload_from_raw(raw, title, picked_link):
         "pubdate": "",
         "age": "",
     }
+    # Usenet post time (epoch seconds), kept out of ``pubdate`` so the nzbdav
+    # fallback's post-date clustering is unchanged; the NZBGet fleet's
+    # same-listing dedup reads it.
+    epoch = raw.get("epoch")
+    if isinstance(epoch, int) and not isinstance(epoch, bool) and epoch > 0:
+        upload["_posted_epoch"] = epoch
+    return upload
+
+
+def _cache_search_uploads(results, uploads=None):
+    """Attach retained Hydra uploads to every provider's matching result rows.
+
+    Rows of one title share a snapshot, so memory grows with the response,
+    not with the number of pairs. Copies contain only the parsed fields:
+    no recursive references or later picker mutations. The snapshot travels
+    with a copied selection and expires with it, without global state.
+    """
+    groups = {}
+    for row in results if uploads is None else uploads:
+        groups.setdefault(row.get("title", ""), []).append(_plain_search_result(row))
+    snapshots = {title: tuple(rows) for title, rows in groups.items()}
+    for row in results:
+        snapshot = snapshots.get(row.get("title", ""))
+        if snapshot is not None:
+            row[_SEARCH_UPLOADS_KEY] = snapshot
+        else:
+            row.pop(_SEARCH_UPLOADS_KEY, None)
+
+
+def _plain_search_result(row):
+    """Copy a result without retained snapshots or selection-local peer caches."""
+    return {
+        key: value
+        for key, value in row.items()
+        if key not in (_SEARCH_UPLOADS_KEY, "_hydra_duplicate_uploads")
+    }
+
+
+def split_search_uploads(results):
+    """Return cacheable results and one copy of each retained upload group.
+
+    JSON cannot preserve the shared references attached to in-memory rows.
+    Store uploads once beside the results and rebuild sharing on cache reads.
+    Neither the results nor their snapshots are mutated by serialization.
+    """
+    plain = []
+    uploads = []
+    seen_groups = set()
+    for row in results:
+        plain.append(_plain_search_result(row))
+        group = row.get(_SEARCH_UPLOADS_KEY, ())
+        if id(group) not in seen_groups:
+            seen_groups.add(id(group))
+            uploads.extend(_plain_search_result(peer) for peer in group)
+    return plain, uploads
 
 
 def fetch_release_duplicate_uploads(picked, settings_getter=None):
-    """Return all Usenet uploads that share ``picked``'s release title.
+    """Return same-title uploads retained from the initial Hydra response.
 
-    NZBHydra2's standard Newznab endpoint deduplicates results so the
-    runtime picker only sees one row per release group. This calls the
-    internal API with ``showSingleResultPerSearchResultGroup=false`` and
-    keeps rows whose exact ``title`` matches ``picked``'s, so the
-    resolver's fallback worker has real same-release/different-upload
-    peers to feed nzbdav-rs ahead of the first article failure.
+    Selection must never start another indexer search. Hydra may omit
+    duplicates from its Newznab response; only uploads actually returned
+    there are available as backups. A missing snapshot yields no extra
+    uploads. ``settings_getter`` remains accepted for existing callers.
     """
-    try:
-        base_url, _api_key = _get_settings(settings_getter)
-    except _HYDRA_REQUEST_ERRORS:
+    del settings_getter
+    if not isinstance(picked, dict) or not picked.get("title"):
         return []
-    if not base_url:
-        return []
-    title = picked.get("title", "") if isinstance(picked, dict) else ""
-    if not title:
-        return []
-
-    raw_results = _fetch_hydra_internal_search(base_url, title)
-    picked_link = picked.get("link", "") if isinstance(picked, dict) else ""
-    uploads = []
-    for raw in raw_results:
-        upload = _duplicate_upload_from_raw(raw, title, picked_link)
-        if upload is not None:
-            uploads.append(upload)
-    return uploads
+    title = picked["title"]
+    picked_link = picked.get("link")
+    return [
+        dict(row)
+        for row in picked.get(_SEARCH_UPLOADS_KEY, ())
+        if row.get("title") == title and row.get("link") and row["link"] != picked_link
+    ]
 
 
 def _source_url_hostname(source_url):
-    """Extract a hostname from a Hydra <source url=\"...\"> fallback."""
+    """Extract a hostname from the URL attribute of a Hydra ``<source>`` element."""
     if not source_url:
         return ""
     if "/" not in source_url:
@@ -491,7 +599,7 @@ def _parse_newznab_attrs(item):
     indexer = ""
     for attr in item.iter():
         # `tag` is either ``"{ns}local"`` (namespaced) or ``"local"``
-        # (unqualified). We only care about the local-name == "attr".
+        # (unqualified). Only the local-name == `attr` matters.
         tag = attr.tag
         if not isinstance(tag, str):
             continue
@@ -539,7 +647,7 @@ def _build_result(item):
         if not link:
             link = enclosure.get("url", "")
 
-    return {
+    result = {
         "title": title or "",
         "link": link or "",
         "size": size,
@@ -547,6 +655,19 @@ def _build_result(item):
         "pubdate": pubdate or "",
         "age": _calculate_age(pubdate) if pubdate else "",
     }
+    # When it was posted, by whom and whether it has a password: what tells
+    # two listings of one upload from two uploads (``newznab_attrs``).
+    result.update(post_details(item))
+    # The release's NFO, where the indexer offers one (``nfo_audio``).
+    nfo = nfo_link(item)
+    if nfo:
+        result["nfo_url"] = nfo
+    else:
+        # No link of its own, from an indexer that serves MediaInfo.
+        ref = media_ref_link(item)
+        if ref:
+            result["media_ref"] = ref
+    return result
 
 
 def _parse_results_checked(xml_text):
@@ -557,19 +678,22 @@ def _parse_results_checked(xml_text):
         root = safe_fromstring(xml_text)
     except (ParseError, UnsafeXmlError) as error:
         xbmc.log(
-            "NZB-DAV: Failed to parse Hydra XML response: {}".format(error),
+            ("NeNeTeePee-Stream-Kodi: Failed to parse Hydra XML response: {}").format(
+                error
+            ),
             xbmc.LOGERROR,
         )
         return [], "NZBHydra returned an invalid response: {}".format(error)
 
     if root.tag != "rss":
         xbmc.log(
-            "NZB-DAV: Unexpected Hydra XML root: {}".format(root.tag), xbmc.LOGERROR
+            ("NeNeTeePee-Stream-Kodi: Unexpected Hydra XML root: {}").format(root.tag),
+            xbmc.LOGERROR,
         )
         return [], "NZBHydra returned an invalid response: expected RSS feed"
 
     # Scope to <channel><item> rather than `root.iter("item")` so a
-    # nested <item> inside e.g. an <atom:link> extension element doesn't
+    # nested <item> inside, for example, an <atom:link> extension element doesn't
     # get picked up as a search result. Newznab feeds put <item>s in
     # <channel> by spec; falling back to root.iter for malformed feeds
     # used to silently include junk results. TODO.md §H.2-M21.

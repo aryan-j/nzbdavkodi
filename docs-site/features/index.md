@@ -1,6 +1,6 @@
 # Features overview
 
-NZB-DAV is a player and resolver: it finds a Usenet source for the title you
+NeNeTeePee-Stream-Kodi is a player and resolver: it finds a Usenet source for the title you
 picked, downloads it through your backend, and streams it into Kodi with a set
 of reliability features built for imperfect Usenet retention and low-powered
 devices.
@@ -11,13 +11,27 @@ devices.
 
 -   :material-magnify: __[Search and indexers](search-and-indexers.md)__
 
-    Query NZBHydra2, Prowlarr, and direct Newznab indexers. See how queries are
-    built, how id-based TV/movie search works, and how results are merged.
+    Query NZBHydra2, Prowlarr, and direct Newznab indexers. See how NeNeTeePee-Stream-Kodi
+    builds queries, how ID-based TV and movie search works, and how it merges
+    results.
+
+-   :material-progress-clock: __[Search progress window](search-progress.md)__
+
+    Follow a search from pressing play to the release list: the title and IDs,
+    how each indexer answered or why it failed, which indexers supplied NFO or
+    MediaInfo details, and where the log is.
 
 -   :material-filter-variant: __[Quality filtering and sorting](quality-filtering.md)__
 
     Keep only the resolutions, HDR formats, codecs, audio, and languages you
     want. Rank by relevance, size, or age, and optionally auto-select the best.
+    The picker shows each release once and lists the indexers that carry it.
+
+-   :material-file-document-outline: __[NFO and MediaInfo viewer](nfo-viewer.md)__
+
+    Press Left or Right on a release to read its NFO and MediaInfo over the
+    list, in a terminal font, with every indexer that carries each text and
+    what the text adds to the release's name.
 
 -   :material-play-speed: __[Playback, remux, and seeking](playback-and-remux.md)__
 
@@ -26,14 +40,14 @@ devices.
 
 -   :material-swap-horizontal: __[Fallback streams](fallback-streams.md)__
 
-    When a source degrades mid-playback, NZB-DAV switches to a verified
+    When a source degrades mid-playback, NeNeTeePee-Stream-Kodi switches to a verified
     alternate release (matched by length + sampled SHA-256) without interrupting
     the video.
 
 -   :material-download-network: __[NZBGet backend](nzbget-backend.md)__
 
-    Use NZBGet instead of nzbdav — submit, post-process, and play the finished
-    file from an SMB share.
+    Use NZBGet instead of nzbdav: submit, post-process, and play the finished
+    file from an SMB share or a local/mounted folder. *Beta feature.*
 
 </div>
 
@@ -51,6 +65,17 @@ flowchart TD
     FB -. verified alternate .-> PLAY
 ```
 
+!!! info "Stable versus Beta"
+    Several features on these pages first shipped in 2.0.0-beta.x and are
+    marked **Beta feature**. Stable (1.2.3) doesn't have them yet. See
+    [Beta channel and beta features](../getting-started/beta-channel.md).
+
 Every one of these stages is configurable. The
 [Settings reference](../reference/settings.md) documents each setting; the
 [How it works](../how-it-works/architecture.md) section explains the internals.
+
+## StreamNZB backend
+
+[StreamNZB](streamnzb-backend.md) supplies server-ranked releases and direct
+HTTP playback through the existing TMDBHelper player. Configure its URL and
+stream token in the Playback backend tab.

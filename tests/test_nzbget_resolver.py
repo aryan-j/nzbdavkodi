@@ -3,15 +3,14 @@ import sys
 import time as _time_module
 from unittest.mock import MagicMock, patch
 
+import pytest
 from resources.lib.nzbget_resolver import (
     _HEALTHCHECK_WARNED,
     _dupe_check_disabled,
     _handle_poll_failure,
+    _manifest_dupe_submission,
     _read_poll_interval,
     _read_settings,
-    _snapshot_conn_getter,
-    _spawn_dupe_backups,
-    _submit_dupe_backups,
     _tick_group_follow,
     _warn_if_healthcheck_pauses,
     play_nzbget,
@@ -20,10 +19,57 @@ from resources.lib.nzbget_resolver import (
     resolve_smb_video,
 )
 
+pytestmark = pytest.mark.usefixtures("stateful_handoff_windows")
+
+
+@pytest.fixture(autouse=True)
+def _download_through_fetch_stub():
+    """Route the fleet's streaming ``download_nzb`` through ``fetch_nzb_bytes``.
+
+    Tests stub ``nzbget_api.fetch_nzb_bytes`` (url -> bytes); the fleet now
+    streams each NZB to a spool file via ``download_nzb``. This writes whatever
+    the (patched) fetch returns to the requested path, so every fetch stub keeps
+    working. Resolved at call time, so per-test patches are honored.
+    """
+    from resources.lib import nzbget_api
+
+    def _download(url, dest_path, max_bytes=None):
+        body = nzbget_api.fetch_nzb_bytes(url)
+        with open(dest_path, "wb") as out:
+            out.write(body)
+        return len(body)
+
+    with patch.object(nzbget_api, "download_nzb", side_effect=_download):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def _no_real_nzb_prefetch():
+    """Keep the fleet's NZB downloads off the network (#372).
+
+    Every URL "downloads" a small valid NZB unique to that URL, so fleet tests
+    that patch ``append_nzb`` see one append per distinct URL (with the body
+    attached). Tests of the download itself patch it explicitly.
+    """
+
+    def _fake_nzb(url, **_kw):
+        return (
+            '<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file subject="x">'
+            '<segments><segment bytes="1" number="1">{}@t</segment></segments>'
+            "</file></nzb>".format(url)
+        ).encode("utf-8")
+
+    with patch(
+        "resources.lib.nzbget_resolver.nzbget_api.fetch_nzb_bytes",
+        side_effect=_fake_nzb,
+    ):
+        yield
+
 
 class _Dialog:
     def __init__(self):
         self.canceled = False
+        self.detached = False
         self.lines = []
 
     def iscanceled(self):
@@ -172,7 +218,7 @@ def test_resolve_smb_video_keeps_literal_spaces_unencoded_in_returned_url():
     # folders routinely contain literal spaces. Kodi's own SMB VFS percent-
     # encodes the path internally before it hits the wire, so this module
     # must NOT pre-encode: doing so double-encodes ("%20" becomes literal
-    # "%2520" on the wire) and 404s with "No such file or directory" even
+    # "%2520" on the wire) and 404 s with "No such file or directory" even
     # though the identical raw path lists/stats/reads fine through xbmcvfs.
     xbmcvfs = sys.modules["xbmcvfs"]
     folder = "smb://host/completed/Logan 2017 2160p WEB-DL DV HDR-FLUX"
@@ -204,8 +250,8 @@ def test_resolve_smb_video_keeps_literal_spaces_unencoded_in_returned_url():
 
 
 def test_resolve_smb_video_recognizes_raw_bluray_stream_file():
-    # Full Blu-ray disc rips (e.g. scene "-BLoz" releases) commonly land the
-    # main title as a raw .m2ts stream (e.g. "00000.m2ts") rather than a
+    # Full Blu-ray disc rips (for example, scene "-BLoz" releases) commonly land the
+    # main title as a raw .m2ts stream (for example, "00000.m2ts") rather than a
     # remuxed .mkv/.mp4. If .m2ts isn't a recognized video extension, the
     # NZBGet completed-history reuse probe never finds it and the resolver
     # falls through to re-submitting an already-downloaded release.
@@ -931,7 +977,7 @@ def test_reuse_completed_job_records_backend_native_dest_dir():
 def test_resolve_smb_video_descends_into_subdirectory():
     # Common archive layout: the release folder holds only a nested
     # subdirectory, and the video lives inside it. The resolver must descend
-    # rather than fail with "No video file found on SMB share".
+    # rather than fail with ``No video file found on SMB share``.
     xbmcvfs = sys.modules["xbmcvfs"]
     tree = {
         "smb://host/completed/The.Movie": (["The.Movie"], ["readme.nfo"]),
@@ -955,15 +1001,15 @@ def test_resolve_smb_video_descends_into_subdirectory():
 
 def test_resolve_smb_video_keeps_retrying_past_legacy_budget():
     # Regression: NZBGet reports SUCCESS but the moved files take longer than
-    # the old ~4s (5×1s) window to become listable over SMB. The resolver must
+    # the old ~4 s (5×1 s) window to become listable over SMB. The resolver must
     # keep retrying within the wider post-success budget instead of giving up
-    # with "No video file found on SMB share".
+    # with ``No video file found on SMB share``.
     xbmcvfs = sys.modules["xbmcvfs"]
     calls = {"n": 0}
 
     def fake_listdir(path):
         calls["n"] += 1
-        # File becomes visible only on the 8th listing — past the legacy
+        # File becomes visible only on the eighth listing—past the legacy
         # 5-attempt cap, within the wider budget.
         if calls["n"] >= 8:
             return ([], ["movie.mkv"])
@@ -1185,7 +1231,7 @@ def test_poll_returns_timeout_when_budget_exhausted():
 
     # Monitor never aborts; the wall clock advances past the budget so the
     # real timeout branch fires (not aborted). Drive monotonic with a
-    # controlled clock that ticks 1s per read so the deadline is reached
+    # controlled clock that ticks 1 s per read so the deadline is reached
     # deterministically regardless of harness timing.
     clock = {"t": 0.0}
 
@@ -1212,7 +1258,7 @@ def test_poll_timeout_is_wall_clock_not_per_tick_accumulation():
     # Regression for the wall-clock-blind timeout: the budget must track real
     # elapsed time (time.monotonic), so a slow box whose RPCs consume far more
     # than `interval` per tick can't stretch the configured timeout. Here each
-    # tick "costs" 30s of wall time but the interval arg is only 2s; a
+    # tick "costs" 30 s of wall time but the interval arg is only 2 s; a
     # per-tick accumulator (+= interval) would allow ~30 ticks for timeout=60,
     # while a monotonic deadline allows ~2.
     def getter(k, d=""):
@@ -1227,7 +1273,7 @@ def test_poll_timeout_is_wall_clock_not_per_tick_accumulation():
 
     def group(nzbid, settings_getter=None):
         ticks["n"] += 1
-        clock["t"] += 30.0  # each RPC tick burns 30s of wall time
+        clock["t"] += 30.0  # each RPC tick burns 30 s of wall time
         return {"present": True, "status": "DOWNLOADING", "percent": 10}
 
     with patch(
@@ -1243,15 +1289,15 @@ def test_poll_timeout_is_wall_clock_not_per_tick_accumulation():
             42, _Dialog(), _Monitor(), timeout=60, settings_getter=getter, interval=2
         )
     assert result["outcome"] == "timeout"
-    # With a 60s budget and 30s burned per tick, the deadline is reached after
-    # ~2 ticks — NOT the ~30 a per-interval (2s) accumulator would have run.
+    # With a 60 s budget and 30 s burned per tick, the deadline is reached after
+    # ~2 ticks—NOT the ~30 a per-interval (2 s) accumulator would have run.
     assert ticks["n"] <= 3
 
 
 def test_poll_post_processing_status_shows_pp_label():
-    # An in-queue post-processing stage (e.g. UNPACKING) is reported by
-    # NZBGet as a bare status while the group is still present; it must show
-    # "Post-processing..." (30219), not a frozen "Downloading... 100%".
+    # An in-queue post-processing stage (for example, UNPACKING) is reported by
+    # NZBGet as a bare status while the group is still present; it must name
+    # the stage, not show a frozen "downloading 100%" message.
     def getter(k, d=""):
         return {"nzbget_url": "http://box"}.get(k, d)
 
@@ -1276,11 +1322,9 @@ def test_poll_post_processing_status_shows_pp_label():
             42, dialog, _Monitor(), timeout=60, settings_getter=getter
         )
     assert result["outcome"] == "success"
-    # The UNPACKING tick must have used the post-processing string (30219),
-    # not the "Downloading... {}%" template (30105).
     pp_messages = [msg for _pct, msg in dialog.lines if msg]
-    assert any("30219" in m or "Post-processing" in m for m in pp_messages)
-    assert not any("30105" in m or "Downloading" in m for m in pp_messages)
+    assert any("unpacking" in m for m in pp_messages)
+    assert not any("ownloading" in m for m in pp_messages)
 
 
 def test_poll_honors_custom_interval():
@@ -1623,7 +1667,7 @@ def test_resolve_success_applies_resume_offset_to_listitem():
 def test_resolve_success_arms_playback_monitor_window_properties():
     # On success the resolver must hand the SMB session to the background
     # NzbdavPlayer monitor (gated on nzbdav.active="true") so a resume point is
-    # actually saved/read for the NZBGet/SMB path — the persistence gap. Assert
+    # actually saved/read for the NZBGet/SMB path—the persistence gap. Assert
     # all five monitor window properties, including the supplied resume_key.
     plugin = sys.modules["xbmcplugin"]
     plugin.setResolvedUrl = MagicMock()
@@ -1660,7 +1704,7 @@ def test_resolve_success_arms_playback_monitor_window_properties():
 
 
 def test_resolve_success_resume_key_falls_back_to_stream_url():
-    # No release identity threaded (e.g. a bare script/widget play): the monitor
+    # No release identity threaded (for example, a bare script/widget play): the monitor
     # still keys resume on the playable SMB URL so the session is monitored.
     plugin = sys.modules["xbmcplugin"]
     plugin.setResolvedUrl = MagicMock()
@@ -1705,6 +1749,7 @@ def test_resolve_cancel_deletes_job_and_resolves_false():
             {"nzburl": "http://i/x.nzb", "title": "X"},
             settings_getter=_full_settings(),
         )
+    assert _wait_until(lambda: cancel.called)
     cancel.assert_called_once()
     assert cancel.call_args.args[0] == [42]  # id-scoped: just the pick
     assert plugin.setResolvedUrl.call_args[0][1] is False
@@ -1828,6 +1873,79 @@ def test_play_nzbget_missing_config_does_not_start_player():
     player.play.assert_not_called()
 
 
+@pytest.mark.parametrize("outcome", ["failed", "canceled"])
+def test_play_nzbget_submits_every_manifest_source_on_legacy_server(outcome):
+    with patch(
+        "resources.lib.nzbget_resolver.nzbget_api.history_rows", return_value=[]
+    ), patch(
+        "resources.lib.nzbget_resolver.nzbget_api.queue_rows", return_value=[]
+    ), patch(
+        "resources.lib.nzbget_resolver.threading.Thread", _InlineThread
+    ), patch(
+        "resources.lib.nzbget_resolver._dupe_check_disabled", return_value=False
+    ), patch(
+        "resources.lib.nzbget_resolver._warn_if_healthcheck_pauses"
+    ), patch(
+        "resources.lib.nzbget_resolver._copy_vetoed_after_append", return_value=False
+    ), patch(
+        "resources.lib.nzbget_resolver.nzbget_api.append_fleet",
+        return_value=(
+            None,
+            __import__("resources.lib.nzbget_api", fromlist=["RpcError"]).RpcError(
+                "Invalid method", {"code": 1, "message": "Invalid method"}
+            ),
+        ),
+    ), patch(
+        "resources.lib.nzbget_resolver.nzbget_api.append_nzb",
+        side_effect=[(42, None), (43, None)],
+    ) as append, patch(
+        "resources.lib.nzbget_resolver.poll_nzbget_job",
+        return_value={"outcome": outcome, "status": "FAILURE/UNPACK"},
+    ) as poll, patch(
+        "resources.lib.nzbget_resolver.nzbget_api.cancel_jobs"
+    ) as cancel, patch(
+        "resources.lib.nzbget_resolver.nzbget_api.cancel_queued_jobs"
+    ) as queued:
+        play_nzbget(
+            "http://i/primary.nzb",
+            "The.Road",
+            params={"_source_urls": ["http://i/primary.nzb", "http://i/alternate.nzb"]},
+            settings_getter=_full_settings(),
+        )
+    assert [call.args[0] for call in append.call_args_list] == [
+        "http://i/primary.nzb",
+        "http://i/alternate.nzb",
+    ]
+    pick, backup = append.call_args_list
+    assert pick.kwargs["dupe_key"] == backup.kwargs["dupe_key"]
+    assert pick.kwargs["dupe_score"] > backup.kwargs["dupe_score"]
+    assert poll.call_args.kwargs["dupe_key"] == pick.kwargs["dupe_key"]
+    assert poll.call_args.kwargs["fleet"]["owned_nzbids"]() == [42, 43]
+    if outcome == "canceled":
+        assert _wait_until(lambda: cancel.called and queued.called)
+        assert cancel.call_args.args[0] == [42]  # the pick goes
+        assert queued.call_args.args[0] == [43]  # its backup: queue-only
+    else:
+        cancel.assert_not_called()
+
+
+def test_manifest_fleet_deduplicates_without_truncating_explicit_group():
+    sources = ["https://indexer/{}/?apikey=secret".format(i) for i in range(8)]
+    dupe = _manifest_dupe_submission(
+        sources[3], "Movie", {"_source_urls": sources + sources}
+    )
+    assert [b["link"] for b in dupe["backups"]] == sources[:3] + sources[4:]
+    assert len(dupe["backups"]) == 7
+    assert dupe["max_backups"] == -1  # nzbget_max_backups default: all of them
+    assert "pick_score" not in dupe
+    assert all("score" not in b for b in dupe["backups"])
+    assert "secret" not in dupe["key"]
+    reordered = _manifest_dupe_submission(
+        sources[0], "Movie", {"_source_urls": sources}
+    )
+    assert reordered["key"] == dupe["key"]
+
+
 def test_read_settings_none_uses_single_arg_getsetting():
     # Regression: real Kodi Addon.getSetting takes ONE positional id; the
     # settings_getter=None branch must not call it with a (key, default)
@@ -1838,7 +1956,7 @@ def test_read_settings_none_uses_single_arg_getsetting():
         "download_timeout": "600",
     }
 
-    def get_setting(key):  # one positional arg only — errors on a second
+    def get_setting(key):  # one positional arg only—errors on a second
         return values.get(key, "")
 
     addon = MagicMock()
@@ -1852,7 +1970,7 @@ def test_read_settings_none_uses_single_arg_getsetting():
 
 def test_read_settings_defaults_url_to_schema_default():
     # nzbget_url left at its schema default is absent from the profile XML, so
-    # the injected getter returns the default we pass — which must be the
+    # the injected getter returns the default the test passes—which must be the
     # settings.xml default, not "" (else "not configured" on the widget path).
     def getter(key, default=""):
         return {"nzbget_smb_root": "smb://host/done"}.get(key, default)
@@ -1962,7 +2080,7 @@ def test_resolve_success_records_download_pubdate_in_ledger():
 
 def test_resolve_records_ledger_even_when_smb_resolve_fails():
     # NZBGet completed the download (it IS in history as SUCCESS, so the
-    # picker will tag it DL); a later SMB-mapping failure must not lose the
+    # picker tags it DL); a later SMB-mapping failure must not lose the
     # pubdate record.
     plugin = sys.modules["xbmcplugin"]
     plugin.setResolvedUrl = MagicMock()
@@ -2239,67 +2357,6 @@ def test_resolve_reuse_applies_resume_offset():
 _APPEND = "resources.lib.nzbget_resolver.nzbget_api.append_nzb"
 
 
-def test_submit_dupe_backups_appends_with_shared_key_and_scores():
-    # Each backup carries the SHARED DupeKey, its own (per-picker) DupeScore, and
-    # DupeMode=SCORE; NZBGet groups them by key and keeps the highest active.
-    backups = [
-        {"link": "http://i/a.nzb", "title": "The Movie GROUP2", "score": 999},
-        {"link": "http://i/b.nzb", "title": "The Movie GROUP3", "score": 998},
-    ]
-    with patch(_APPEND, return_value=(5, None)) as append, patch(
-        "resources.lib.nzbget_resolver._copy_vetoed_after_append", return_value=False
-    ):
-        submitted = _submit_dupe_backups(backups, "imdb=1234567", _settings({}))
-    assert [c.args[0] for c in append.call_args_list] == [
-        "http://i/a.nzb",
-        "http://i/b.nzb",
-    ]
-    assert all(c.kwargs["dupe_key"] == "imdb=1234567" for c in append.call_args_list)
-    assert [c.kwargs["dupe_score"] for c in append.call_args_list] == [999, 998]
-    assert all(c.kwargs["dupe_mode"] == "SCORE" for c in append.call_args_list)
-    # Distinct job names (DupeKey groups them, so names need not match).
-    assert len({c.args[1] for c in append.call_args_list}) == 2
-    assert len(submitted) == 2
-
-
-def test_submit_dupe_backups_skips_bad_and_duplicate_urls():
-    backups = [
-        {"link": "http://i/a.nzb", "title": "A", "score": 9},
-        "not-a-dict",
-        {"title": "no link", "score": 8},
-        {"link": "http://i/a.nzb", "title": "dup", "score": 7},
-        {"link": "http://i/b.nzb", "title": "B", "score": 6},
-    ]
-    with patch(_APPEND, return_value=(5, None)) as append, patch(
-        "resources.lib.nzbget_resolver._copy_vetoed_after_append", return_value=False
-    ):
-        _submit_dupe_backups(backups, "k", _settings({}))
-    assert [c.args[0] for c in append.call_args_list] == [
-        "http://i/a.nzb",
-        "http://i/b.nzb",
-    ]
-
-
-def test_submit_dupe_backups_is_fail_soft_per_backup():
-    backups = [
-        {"link": "http://i/a.nzb", "title": "A", "score": 3},
-        {"link": "http://i/b.nzb", "title": "B", "score": 2},
-        {"link": "http://i/c.nzb", "title": "C", "score": 1},
-    ]
-
-    def flaky(nzb_url, *a, **k):
-        if nzb_url == "http://i/b.nzb":
-            raise RuntimeError("boom")
-        return (7, None)
-
-    with patch(_APPEND, side_effect=flaky) as append, patch(
-        "resources.lib.nzbget_resolver._copy_vetoed_after_append", return_value=False
-    ):
-        submitted = _submit_dupe_backups(backups, "k", _settings({}))
-    assert append.call_count == 3
-    assert len(submitted) == 2  # a and c despite b raising
-
-
 class _InlineThread:  # pylint: disable=too-few-public-methods
     """Thread stand-in that runs its target synchronously on start()."""
 
@@ -2311,57 +2368,6 @@ class _InlineThread:  # pylint: disable=too-few-public-methods
         self._target()
 
 
-def _dupe_ctx(dupe, getter=None):
-    import threading
-    from types import SimpleNamespace
-
-    return SimpleNamespace(
-        settings_getter=getter or _settings({}),
-        dupe=dupe,
-        cancel_event=threading.Event(),
-    )
-
-
-def test_spawn_dupe_backups_submits_and_warns_healthcheck():
-    dupe = {"key": "imdb=1", "pick_score": 1000, "backups": [{"link": "u", "score": 9}]}
-    ctx = _dupe_ctx(dupe)
-    with patch("resources.lib.nzbget_resolver.threading.Thread", _InlineThread), patch(
-        "resources.lib.nzbget_resolver._submit_dupe_backups", return_value=[5]
-    ) as core, patch(
-        "resources.lib.nzbget_resolver._warn_if_healthcheck_pauses"
-    ) as warn, patch(
-        "resources.lib.nzbget_resolver._dupe_check_disabled", return_value=False
-    ):
-        _spawn_dupe_backups(ctx)
-    core.assert_called_once()
-    assert core.call_args.args[0] == dupe["backups"]
-    assert core.call_args.args[1] == "imdb=1"  # shared key
-    warn.assert_called_once()
-
-
-def test_spawn_dupe_backups_skips_when_dupecheck_disabled():
-    # DupeCheck=no -> backups would download in parallel -> skip submission.
-    dupe = {"key": "imdb=1", "pick_score": 2, "backups": [{"link": "u", "score": 1}]}
-    with patch("resources.lib.nzbget_resolver.threading.Thread", _InlineThread), patch(
-        "resources.lib.nzbget_resolver._submit_dupe_backups"
-    ) as core, patch(
-        "resources.lib.nzbget_resolver._warn_if_healthcheck_pauses"
-    ), patch(
-        "resources.lib.nzbget_resolver._dupe_check_disabled", return_value=True
-    ):
-        _spawn_dupe_backups(_dupe_ctx(dupe))
-    core.assert_not_called()
-
-
-def test_snapshot_conn_getter_preserves_blank_username():
-    # A blank nzbget_username must survive into the worker getter (NZBGet's empty
-    # ControlUsername disables username checking) -- not be defaulted to "nzbget".
-    getter = _settings({"nzbget_url": "http://box:6789", "nzbget_username": ""})
-    snap = _snapshot_conn_getter(getter)
-    assert snap("nzbget_username", "nzbget") == ""
-    assert snap("nzbget_url", "http://localhost:6789") == "http://box:6789"
-
-
 def test_dupe_check_disabled_reads_config():
     with patch(
         "resources.lib.nzbget_resolver.nzbget_api.config_option", return_value="no"
@@ -2371,37 +2377,19 @@ def test_dupe_check_disabled_reads_config():
         "resources.lib.nzbget_resolver.nzbget_api.config_option", return_value="yes"
     ):
         assert _dupe_check_disabled(_settings({})) is False
+    # Fail CLOSED (Codex r23): unreadable or unknown DupeCheck counts as off,
+    # so a transient failure can't launch a fleet of parallel full downloads.
     with patch(
         "resources.lib.nzbget_resolver.nzbget_api.config_option",
         side_effect=RuntimeError("boom"),
     ):
-        assert _dupe_check_disabled(_settings({})) is False  # best-effort
-
-
-def test_spawn_dupe_backups_noop_without_backups_or_key():
-    with patch("resources.lib.nzbget_resolver.threading.Thread", _InlineThread), patch(
-        "resources.lib.nzbget_resolver._submit_dupe_backups"
-    ) as core:
-        assert _spawn_dupe_backups(_dupe_ctx({"key": "k", "backups": []})) is None
-        assert (
-            _spawn_dupe_backups(_dupe_ctx({"key": "", "backups": [{"link": "u"}]}))
-            is None
-        )
-        assert _spawn_dupe_backups(_dupe_ctx(None)) is None
-    core.assert_not_called()
-
-
-def test_spawn_dupe_backups_swallows_thread_start_error():
-    class _BoomThread:  # pylint: disable=too-few-public-methods
-        def __init__(self, *a, **k):
-            pass
-
-        def start(self):
-            raise RuntimeError("can't start new thread")
-
-    ctx = _dupe_ctx({"key": "k", "backups": [{"link": "u", "score": 1}]})
-    with patch("resources.lib.nzbget_resolver.threading.Thread", _BoomThread):
-        assert _spawn_dupe_backups(ctx) is None  # must not raise
+        assert _dupe_check_disabled(_settings({})) is True
+    with patch(
+        "resources.lib.nzbget_resolver.nzbget_api.config_option", return_value=None
+    ):
+        assert _dupe_check_disabled(_settings({})) is True
+    assert _dupe_check_disabled(_settings({}), options={}) is True
+    assert _dupe_check_disabled(_settings({}), options={"dupecheck": "yes"}) is False
 
 
 def test_warn_if_healthcheck_pauses_notifies_once_on_pause():
@@ -2421,99 +2409,6 @@ def test_warn_if_healthcheck_pauses_silent_when_not_pause():
     ), patch("resources.lib.nzbget_resolver._notify") as notify:
         _warn_if_healthcheck_pauses(_settings({}))
     notify.assert_not_called()
-
-
-def test_resolve_submits_pick_with_dupe_key_and_spawns_backups():
-    # With a picker-computed dupe submission, the PICK is appended with the shared
-    # DupeKey at the top DupeScore, and the backups are spawned.
-    plugin = sys.modules["xbmcplugin"]
-    plugin.setResolvedUrl = MagicMock()
-    dupe = {
-        "key": "imdb=1234567",
-        "pick_score": 1000,
-        "backups": [{"link": "http://i/b.nzb", "title": "B", "score": 999}],
-    }
-    with patch(_APPEND, return_value=(42, None)) as append, patch(
-        "resources.lib.nzbget_resolver._spawn_dupe_backups"
-    ) as spawn, patch(
-        "resources.lib.nzbget_resolver.poll_nzbget_job",
-        return_value={"outcome": "success", "dest_dir": "/dl/movies/The.Movie"},
-    ), patch(
-        "resources.lib.nzbget_resolver.resolve_smb_video",
-        return_value="smb://host/completed/The.Movie/movie.mkv",
-    ):
-        resolve_and_play_nzbget(
-            7,
-            {"nzburl": "http://i/x.nzb", "title": "The.Movie", "_nzbget_dupe": dupe},
-            settings_getter=_full_settings(),
-        )
-    append.assert_called_once()
-    assert append.call_args.args[0] == "http://i/x.nzb"
-    assert append.call_args.kwargs["dupe_key"] == "imdb=1234567"
-    assert append.call_args.kwargs["dupe_score"] == 1000  # top score
-    assert append.call_args.kwargs["dupe_mode"] == "SCORE"
-    spawn.assert_called_once()
-
-
-def test_resolve_without_dupe_submits_plain_pick():
-    plugin = sys.modules["xbmcplugin"]
-    plugin.setResolvedUrl = MagicMock()
-    with patch(_APPEND, return_value=(42, None)) as append, patch(
-        "resources.lib.nzbget_resolver._spawn_dupe_backups"
-    ) as spawn, patch(
-        "resources.lib.nzbget_resolver.poll_nzbget_job",
-        return_value={"outcome": "success", "dest_dir": "/dl/movies/The.Movie"},
-    ), patch(
-        "resources.lib.nzbget_resolver.resolve_smb_video",
-        return_value="smb://host/completed/The.Movie/movie.mkv",
-    ):
-        resolve_and_play_nzbget(
-            7,
-            {"nzburl": "http://i/x.nzb", "title": "The.Movie"},
-            settings_getter=_full_settings(),
-        )
-    assert append.call_count == 1
-    assert append.call_args.kwargs.get("dupe_key", "") == ""
-    assert append.call_args.kwargs.get("dupe_score", 0) == 0
-    spawn.assert_not_called()
-    assert plugin.setResolvedUrl.call_args[0][1] is True
-
-
-def test_resolve_with_none_getter_and_dupe_does_not_crash():
-    # Real Kodi handle-based path passes settings_getter=None; _build_submit_ctx
-    # binds it so the background dupe thread carries a callable getter.
-    plugin = sys.modules["xbmcplugin"]
-    plugin.setResolvedUrl = MagicMock()
-    dupe = {"key": "imdb=1", "pick_score": 1000, "backups": [{"link": "u", "score": 9}]}
-    with patch(
-        "resources.lib.nzbget_resolver._read_settings",
-        return_value=("http://box", "smb://host/c", 600),
-    ), patch(
-        "resources.lib.nzbget_resolver.nzbget_api._get_settings",
-        return_value=("http://box", "u", "p", ""),
-    ), patch(
-        "resources.lib.nzbget_resolver.nzbget_api.completed_base_dir",
-        return_value="/dl",
-    ), patch(
-        "resources.lib.nzbget_resolver._read_poll_interval", return_value=1
-    ), patch(
-        _APPEND, return_value=(42, None)
-    ), patch(
-        "resources.lib.nzbget_resolver._spawn_dupe_backups"
-    ) as spawn, patch(
-        "resources.lib.nzbget_resolver.poll_nzbget_job",
-        return_value={"outcome": "success", "dest_dir": "/dl/movies/X"},
-    ), patch(
-        "resources.lib.nzbget_resolver.resolve_smb_video",
-        return_value="smb://host/c/X/x.mkv",
-    ):
-        resolve_and_play_nzbget(
-            7,
-            {"nzburl": "http://i/x.nzb", "title": "The.Movie", "_nzbget_dupe": dupe},
-        )  # settings_getter omitted -> None
-    plugin.setResolvedUrl.assert_called_once()
-    assert plugin.setResolvedUrl.call_args[0][1] is True
-    spawn.assert_called_once()  # dupe backups spawned; primary auth left raw
 
 
 # ---------------------------------------------------------------------------
@@ -2624,7 +2519,7 @@ def test_poll_reports_failed_when_group_exhausted():
 
 def test_poll_waits_for_backup_submitter_before_declaring_failed():
     # A fast-failing primary can hit the promotion grace before the backup daemon
-    # has even appended a backup (each NZB fetch can take up to the 30s timeout).
+    # has even appended a backup (each NZB fetch can take up to the 30 s timeout).
     # The poll must not declare the group exhausted while backups are still being
     # submitted, else automatic failover is lost (round-2 review finding).
     dialog = _Dialog()
@@ -2706,11 +2601,12 @@ def test_handle_poll_failure_cancel_also_cancels_promoted_backup():
             poll_result={"outcome": "canceled", "nzbid": 9},
         )
     assert (handled, leave) == (True, False)
+    assert _wait_until(lambda: deleted)
     assert deleted == [[9, 5]]  # tracked backup first, then the pick
 
 
 def test_poll_holds_failover_while_promotion_sits_paused():
-    # A promoted backup queued PAUSED (e.g. NZBGet globally paused) is not an
+    # A promoted backup queued PAUSED (for example, NZBGet globally paused) is not an
     # exhausted group: the poll must keep waiting (bounded by the outer
     # timeout) instead of reporting FAILURE/DUPE at grace expiry, and fail only
     # once no paused member remains (round-3 review finding).
@@ -2774,23 +2670,8 @@ def test_handle_poll_failure_cancel_deletes_own_jobs_and_stops_worker():
         )
     assert (handled, leave) == (True, False)
     assert ev.is_set()  # backup worker signaled to stop
+    assert _wait_until(lambda: deleted)
     assert deleted == [[5]]  # id-scoped: only this resolve's pick
-
-
-def test_submit_dupe_backups_stops_on_cancel_event():
-    import threading
-
-    ev = threading.Event()
-    ev.set()
-    with patch(_APPEND) as append:
-        submitted = _submit_dupe_backups(
-            [{"link": "http://i/a.nzb", "title": "A", "score": 1}],
-            "k",
-            _settings({}),
-            cancel_event=ev,
-        )
-    append.assert_not_called()
-    assert not submitted
 
 
 def test_extra_backups_from_loader_dedups_caps_and_scores_descending():
@@ -2807,6 +2688,19 @@ def test_extra_backups_from_loader_dedups_caps_and_scores_descending():
     assert [e["link"] for e in extras] == ["http://i/x.nzb", "http://i/y.nzb"]
     # Scored descending from 0 (below every same-name backup, which are >= 1).
     assert [e["score"] for e in extras] == [0, -1]
+
+
+def test_extra_backups_from_loader_keep_the_indexer_name():
+    # The fetch log names the indexer and a refusing one is skipped, so the
+    # name must survive into the loader's rows too.
+    from resources.lib.nzbget_resolver import _extra_backups_from_loader
+
+    candidates = [
+        {"link": "http://i/a.nzb", "title": "A", "indexer": "Geek"},
+        {"link": "http://i/b.nzb", "title": "B"},
+    ]
+    extras = _extra_backups_from_loader(lambda: candidates, [])
+    assert [row.get("indexer") for row in extras] == ["Geek", None]
 
 
 def test_extra_backups_from_loader_best_effort_on_none_or_error():
@@ -2834,55 +2728,13 @@ def test_extra_backups_from_loader_honors_limit():
 
 
 def test_extra_backups_from_loader_no_ceiling_above_five():
-    # No code-level ceiling: a limit above the old hard-coded cap of 5 is
+    # No code-level ceiling: a limit over the old hard-coded cap of 5 is
     # honored as-is, matching fallback_streams_max having no artificial max.
     from resources.lib.nzbget_resolver import _extra_backups_from_loader
 
     cands = [{"link": "x{}".format(i)} for i in range(8)]
     got = _extra_backups_from_loader(lambda: cands, [], limit=8)
     assert [e["link"] for e in got] == ["x{}".format(i) for i in range(8)]
-
-
-def test_spawn_dupe_backups_fail_soft_when_snapshot_raises():
-    # Reading the connection snapshot can raise (a bad injected getter / Kodi
-    # settings read). Backups are pure insurance submitted AFTER the primary is
-    # already accepted -- a snapshot failure must skip them, never propagate out
-    # and fail the primary's playback (round-2 review finding: fail-soft snapshot).
-    dupe = {"key": "k", "pick_score": 2, "backups": [{"link": "u", "score": 1}]}
-    with patch(
-        "resources.lib.nzbget_resolver._snapshot_conn_getter",
-        side_effect=RuntimeError("settings read failed"),
-    ), patch("resources.lib.nzbget_resolver.threading.Thread") as thread:
-        result = _spawn_dupe_backups(_dupe_ctx(dupe))
-    assert result is None  # skipped, did not raise
-    thread.assert_not_called()  # no worker spawned
-
-
-def test_spawn_dupe_backups_bounds_extras_by_remaining_standby_slots():
-    # With max_backups=2 already spent on two same-name backups, the loader extras
-    # get 0 remaining slots -- the widening must not exceed the standby cap.
-    dupe = {
-        "key": "k",
-        "pick_score": 3,
-        "backups": [{"link": "a", "score": 2}, {"link": "b", "score": 1}],
-        "max_backups": 2,
-        "loader": lambda: [{"link": "x"}],
-    }
-    seen = {}
-
-    def _extra(loader, seen_links, limit=5, score_base=0, reserve=0):
-        seen["limit"] = limit
-        return []
-
-    with patch("resources.lib.nzbget_resolver.threading.Thread", _InlineThread), patch(
-        "resources.lib.nzbget_resolver._submit_dupe_backups", return_value=[10, 11]
-    ), patch("resources.lib.nzbget_resolver._warn_if_healthcheck_pauses"), patch(
-        "resources.lib.nzbget_resolver._dupe_check_disabled", return_value=False
-    ), patch(
-        "resources.lib.nzbget_resolver._extra_backups_from_loader", side_effect=_extra
-    ):
-        _spawn_dupe_backups(_dupe_ctx(dupe))
-    assert seen["limit"] == 0  # 2 cap - 2 live same-name backups = 0 slots left
 
 
 def test_poll_excludes_just_failed_member_from_promotion_scan():
@@ -2918,59 +2770,6 @@ def test_poll_excludes_just_failed_member_from_promotion_scan():
     assert 1 in seen_exclude  # the just-failed pick id is excluded from promotion
 
 
-def test_spawn_dupe_backups_cleans_own_submissions_on_cancel_after_submit():
-    # A cancel arriving mid-submit can let a backup's in-flight append land in
-    # NZBGet AFTER _handle_poll_failure's one-shot cancel_dupekey_group sweep;
-    # that orphan would be promoted as the group's new active download. The
-    # worker must clean up once it observes the cancel -- deleting exactly the
-    # NZBIDs IT submitted, never the whole DupeKey: a fresh retry of the same
-    # release shares the stable key and must survive a stale worker's cleanup
-    # (round-3 review finding: retry race).
-    import threading
-
-    ev = threading.Event()
-    dupe = {"key": "imdb=1", "pick_score": 9, "backups": [{"link": "u", "score": 1}]}
-    ctx = _dupe_ctx(dupe)
-    ctx.cancel_event = ev
-    cleaned = []
-
-    def _submit(backups, key, getter, cancel_event=None, submitted_sink=None):
-        ev.set()  # cancel observed only after this submit's append is already away
-        if submitted_sink is not None:
-            submitted_sink.append(7)  # published as the append landed
-        return [7]
-
-    with patch("resources.lib.nzbget_resolver.threading.Thread", _InlineThread), patch(
-        "resources.lib.nzbget_resolver._submit_dupe_backups", side_effect=_submit
-    ), patch("resources.lib.nzbget_resolver._warn_if_healthcheck_pauses"), patch(
-        "resources.lib.nzbget_resolver._dupe_check_disabled", return_value=False
-    ), patch(
-        "resources.lib.nzbget_resolver.nzbget_api.cancel_jobs",
-        side_effect=lambda ids, settings_getter=None: cleaned.append(list(ids)),
-    ):
-        _spawn_dupe_backups(ctx)
-    assert cleaned == [[7]]  # exactly this worker's submissions deleted
-
-
-def test_spawn_dupe_backups_does_not_clean_up_on_normal_completion():
-    # The cleanup must fire ONLY on cancel -- a normal, non-canceled run must
-    # never delete the backups the worker just submitted (nor the pick's group).
-    dupe = {"key": "imdb=1", "pick_score": 9, "backups": [{"link": "u", "score": 1}]}
-    cleaned = []
-    with patch("resources.lib.nzbget_resolver.threading.Thread", _InlineThread), patch(
-        "resources.lib.nzbget_resolver._submit_dupe_backups", return_value=[1]
-    ), patch("resources.lib.nzbget_resolver._warn_if_healthcheck_pauses"), patch(
-        "resources.lib.nzbget_resolver._dupe_check_disabled", return_value=False
-    ), patch(
-        "resources.lib.nzbget_resolver._extra_backups_from_loader", return_value=[]
-    ), patch(
-        "resources.lib.nzbget_resolver.nzbget_api.cancel_jobs",
-        side_effect=lambda ids, settings_getter=None: cleaned.append(list(ids)),
-    ):
-        _spawn_dupe_backups(_dupe_ctx(dupe))
-    assert not cleaned  # no cancel -> everything submitted is left intact
-
-
 def test_extra_backups_scores_sit_on_the_score_base():
     # Loader extras must carry the fleet's wall-clock score base so they too
     # outrank prior same-key successes, while staying strictly below every
@@ -2980,66 +2779,6 @@ def test_extra_backups_scores_sit_on_the_score_base():
     cands = [{"link": "x"}, {"link": "y"}]
     got = _extra_backups_from_loader(lambda: cands, [], limit=5, score_base=500)
     assert [e["score"] for e in got] == [500, 499]
-
-
-def test_spawn_dupe_backups_threads_score_base_into_extras():
-    dupe = {
-        "key": "k",
-        "pick_score": 100002,
-        "score_base": 100000,
-        "backups": [{"link": "a", "score": 100001}],
-        "max_backups": 3,
-        "loader": lambda: [{"link": "x"}],
-    }
-    seen = {}
-
-    def _extra(loader, seen_links, limit=5, score_base=0, reserve=0):
-        seen["limit"] = limit
-        seen["score_base"] = score_base
-        return []
-
-    with patch("resources.lib.nzbget_resolver.threading.Thread", _InlineThread), patch(
-        "resources.lib.nzbget_resolver._submit_dupe_backups", return_value=[7]
-    ), patch("resources.lib.nzbget_resolver._warn_if_healthcheck_pauses"), patch(
-        "resources.lib.nzbget_resolver._dupe_check_disabled", return_value=False
-    ), patch(
-        "resources.lib.nzbget_resolver._extra_backups_from_loader", side_effect=_extra
-    ):
-        _spawn_dupe_backups(_dupe_ctx(dupe))
-    # Extras start just below the lowest same-name backup: base - count - 1.
-    assert seen["score_base"] == 100000 - 1 - 1
-    assert seen["limit"] == 2  # 3 cap - 1 live same-name
-
-
-def test_spawn_dupe_backups_runs_loader_only_fleet():
-    # A loader-only submission (no same-name backups) must still spawn the
-    # worker and submit the loader extras under the fleet's DupeKey
-    # (review thread: loader-only duplicate backups). Round 6: the extras now
-    # flow through the veto-aware fill loop, so they are appended directly.
-    dupe = {
-        "key": "k",
-        "pick_score": 100001,
-        "score_base": 100000,
-        "backups": [],
-        "max_backups": 3,
-        "loader": lambda: [{"link": "x", "title": "X"}],
-    }
-    with patch("resources.lib.nzbget_resolver.threading.Thread", _InlineThread), patch(
-        _APPEND, return_value=(11, None)
-    ) as append, patch(
-        "resources.lib.nzbget_resolver._copy_vetoed_after_append", return_value=False
-    ), patch(
-        "resources.lib.nzbget_resolver._warn_if_healthcheck_pauses"
-    ), patch(
-        "resources.lib.nzbget_resolver._dupe_check_disabled", return_value=False
-    ):
-        thread = _spawn_dupe_backups(_dupe_ctx(dupe))
-    assert thread is not None  # worker ran (not the no-backups noop)
-    # The loader extra is appended under the fleet DupeKey, scored just below
-    # the (empty) same-name band: base - 0 - 1.
-    assert append.call_args.args[0] == "x"
-    assert append.call_args.kwargs["dupe_key"] == "k"
-    assert append.call_args.kwargs["dupe_score"] == 100000 - 1
 
 
 def test_poll_group_follow_ignores_stale_preexisting_success():
@@ -3079,27 +2818,6 @@ def test_poll_group_follow_ignores_stale_preexisting_success():
     assert all(3 in ex for ex in seen_excludes)
 
 
-def test_backups_submit_under_their_own_release_title():
-    # Backups must NOT get decorated fallback job names: a promoted backup that
-    # completes becomes the SUCCESS history row the next picker render looks up
-    # by EXACT title (completed_history -> _tag_available_nzbget). A decorated
-    # name would hide it -- and with the wall-clock score base the replay would
-    # then re-download despite the files existing (review thread:
-    # completed-history reuse).
-    ev = None
-    with patch(_APPEND, return_value=(5, None)) as append, patch(
-        "resources.lib.nzbget_resolver._copy_vetoed_after_append", return_value=False
-    ):
-        row = {"link": "http://i/a.nzb", "title": "The.Movie.2024.1080p-GRP"}
-        _submit_dupe_backups(
-            [dict(row, score=1)],
-            "imdb=1|the-movie-2024-1080p-grp",
-            _settings({}),
-            cancel_event=ev,
-        )
-    assert append.call_args.args[1] == "The.Movie.2024.1080p-GRP"
-
-
 def test_completed_download_records_fleet_pubdates():
     # Failover can complete under ANY fleet member -- a different upload with
     # its own post-date. Success must ledger-record every same-name backup's
@@ -3122,8 +2840,12 @@ def test_completed_download_records_fleet_pubdates():
         dupe={
             "key": "k",
             "backups": [
-                {"link": "b1", "pubdate": "Tue, 02 Jun 2026 11:00:00 +0000"},
-                {"link": "b2"},  # no pubdate -> skipped, never crashes
+                {
+                    "link": "b1",
+                    "pubdate": "Tue, 02 Jun 2026 11:00:00 +0000",
+                    "_nzbid": 51,
+                },
+                {"link": "b2", "_nzbid": 52},  # parked: never recorded
             ],
         },
     )
@@ -3136,11 +2858,16 @@ def test_completed_download_records_fleet_pubdates():
         return_value="smb://s/d/x.mkv",
     ):
         _play_completed_download(
-            ctx, "/dl/x", "The Title", "Mon, 01 Jun 2026 10:00:00 +0000", "700"
+            ctx,
+            "/dl/x",
+            "The Title",
+            "Mon, 01 Jun 2026 10:00:00 +0000",
+            "700",
+            job_id=51,  # failover completed backup b1
         )
     assert ("The Title", "Mon, 01 Jun 2026 10:00:00 +0000") in recorded  # the pick
-    assert ("The Title", "Tue, 02 Jun 2026 11:00:00 +0000") in recorded  # backup
-    assert len(recorded) == 2  # pubdate-less backup skipped
+    assert ("The Title", "Tue, 02 Jun 2026 11:00:00 +0000") in recorded  # b1
+    assert len(recorded) == 2  # parked b2 is never recorded
 
 
 def test_cancel_is_scoped_to_this_resolves_nzbids():
@@ -3153,9 +2880,13 @@ def test_cancel_is_scoped_to_this_resolves_nzbids():
     import threading
 
     deleted = []
+    queued = []
     with patch(
         "resources.lib.nzbget_resolver.nzbget_api.cancel_jobs",
         side_effect=lambda ids, settings_getter=None: deleted.append(list(ids)),
+    ), patch(
+        "resources.lib.nzbget_resolver.nzbget_api.cancel_queued_jobs",
+        side_effect=lambda ids, settings_getter=None: queued.append(list(ids)),
     ):
         handled, leave = _handle_poll_failure(
             "canceled",
@@ -3167,9 +2898,11 @@ def test_cancel_is_scoped_to_this_resolves_nzbids():
             submitted_nzbids=[7, 8],
         )
     assert (handled, leave) == (True, False)
-    assert deleted == [
-        [9, 12, 7, 8, 5]
-    ]  # tracked, paused, submitted, pick -- ours only
+    assert _wait_until(lambda: deleted and queued)
+    # Running members (tracked, paused, pick) go; this play's other appends
+    # are deleted from the queue only -- parked ones stay for a replay.
+    assert deleted == [[9, 12, 5]]
+    assert queued == [[7, 8]]
 
 
 def test_poll_canceled_carries_paused_nzbids():
@@ -3205,7 +2938,7 @@ def test_group_follow_never_adopts_a_foreign_active_download():
     # active_group_by_dupekey can return THEIR active download. Group-follow
     # must not track (or later cancel) an NZBID this resolve doesn't own -- it
     # holds instead, bounded by the outer timeout; their SUCCESS is played via
-    # the history lookup and their failure frees the key for OUR backups
+    # the history lookup and their failure frees the key for the add-on's own backups
     # (review finding: keep failover tracking scoped to this resolve).
     dialog = _Dialog()
     foreign = {"present": True, "nzbid": 77, "status": "DOWNLOADING", "percent": 5}
@@ -3238,17 +2971,17 @@ def test_group_follow_never_adopts_a_foreign_active_download():
             60,
             interval=0,
             dupe_key="k",
-            fleet={"owned_nzbids": lambda: (1, 7, 8)},  # 77 is NOT ours
+            fleet={"owned_nzbids": lambda: (1, 7, 8)},  # 77 is NOT an add-on job
         )
     assert result["outcome"] == "failed"
     # Two _ACT calls prove the foreign-active tick HELD (did not fail, did not
-    # track 77) and only the truly-empty second tick exhausted the group.
+    # track 77) and only the truly empty second tick exhausted the group.
     assert not act_results
 
 
 def test_group_follow_tracks_owned_promoted_backup():
-    # NZBGet preserves NZBIDs across history<->queue moves, so OUR promoted
-    # backup surfaces with the id we submitted -- with an owned filter present
+    # NZBGet preserves NZBIDs across history<->queue moves, so the add-on's own promoted
+    # backup surfaces with the id the add-on submitted -- with an owned filter present
     # it must still be tracked to success.
     dialog = _Dialog()
     hs = {
@@ -3299,35 +3032,6 @@ def test_group_follow_tracks_owned_promoted_backup():
     }
 
 
-def test_backup_nzbids_publish_into_shared_list_as_appends_land():
-    # A cancel mid-batch snapshots ctx.submitted_nzbids BEFORE
-    # _submit_dupe_backups returns; each NZBID must be published into the
-    # shared list AS ITS APPEND SUCCEEDS so the immediate id-scoped cancel
-    # already sees it (round-6 review finding).
-    shared = []
-    seen_during = []
-
-    def fake_append(url, name, settings_getter=None, **kw):
-        seen_during.append(list(shared))  # snapshot BEFORE this append lands
-        return (100 + len(seen_during), None)
-
-    with patch(_APPEND, side_effect=fake_append), patch(
-        "resources.lib.nzbget_resolver._copy_vetoed_after_append", return_value=False
-    ):
-        _submit_dupe_backups(
-            [
-                {"link": "http://i/a.nzb", "title": "A", "score": 2},
-                {"link": "http://i/b.nzb", "title": "B", "score": 1},
-            ],
-            "k",
-            _settings({}),
-            submitted_sink=shared,
-        )
-    # By the time the SECOND append starts, the first id is already published.
-    assert seen_during[1] == [101]
-    assert shared == [101, 102]
-
-
 # ---------------------------------------------------------------------------
 # #372 round 6: recover from NZBGet's content-fingerprint DELETED/COPY veto
 #   - reactive one-shot FORCE rescue of a pick that never entered the queue
@@ -3371,29 +3075,6 @@ def test_copy_vetoed_after_append_is_affirmative_only():
             assert _copy_vetoed_after_append(7, _settings({})) is True
 
 
-def test_submit_dupe_backups_sinks_but_does_not_count_vetoed_ids():
-    # A COPY-vetoed backup id must be EXCLUDED from the LIVE return (that slot
-    # was never really filled) yet still land in the shared sink so a cancel
-    # deletes its DELETED/COPY history row too.
-    backups = [
-        {"link": "http://i/a.nzb", "title": "A", "score": 2},
-        {"link": "http://i/b.nzb", "title": "B", "score": 1},
-    ]
-    ids = {"http://i/a.nzb": 10, "http://i/b.nzb": 11}
-    sink = []
-
-    def fake_append(url, name, settings_getter=None, **kw):
-        return (ids[url], None)
-
-    with patch(_APPEND, side_effect=fake_append), patch(
-        "resources.lib.nzbget_resolver._copy_vetoed_after_append",
-        side_effect=lambda nzbid, getter: nzbid == 10,  # 'a' vetoed
-    ):
-        live = _submit_dupe_backups(backups, "k", _settings({}), submitted_sink=sink)
-    assert live == [11]  # vetoed 10 not counted as a live backup
-    assert sink == [10, 11]  # both sink -> cancel deletes the vetoed row too
-
-
 def test_extra_backups_from_loader_reserve_widens_list_only():
     from resources.lib.nzbget_resolver import _extra_backups_from_loader
 
@@ -3412,86 +3093,6 @@ def test_extra_backups_from_loader_reserve_widens_list_only():
     assert [e["score"] for e in scored] == [500, 499, 498, 497]
     # cap<=0 short-circuits regardless of reserve.
     assert not _extra_backups_from_loader(lambda: cands, [], limit=0, reserve=5)
-
-
-def test_backup_fleet_backfills_vetoed_same_name_slot_from_loader():
-    # cap 2, one same-name backup COPY-vetoed -> the freed slot is backfilled
-    # with a loader candidate the pre-round-6 budget (2 cap - 2 same-name = 0)
-    # would never have submitted.
-    import threading
-
-    from resources.lib.nzbget_resolver import _submit_backup_fleet
-
-    dupe = {
-        "key": "k",
-        "score_base": 1000,
-        "max_backups": 2,
-        "backups": [
-            {"link": "a", "title": "A", "score": 5},
-            {"link": "b", "title": "B", "score": 4},
-        ],
-        "loader": lambda: [{"link": "x", "title": "X"}],
-    }
-    ids = {"a": 1, "b": 2, "x": 3}
-    sink = []
-
-    def fake_append(url, name, settings_getter=None, **kw):
-        return (ids[url], None)
-
-    with patch(_APPEND, side_effect=fake_append) as append, patch(
-        "resources.lib.nzbget_resolver._copy_vetoed_after_append",
-        side_effect=lambda nzbid, getter: nzbid == 1,  # same-name 'a' vetoed
-    ):
-        _submit_backup_fleet(_settings({}), threading.Event(), "k", dupe, sink)
-    appended = [c.args[0] for c in append.call_args_list]
-    assert appended == ["a", "b", "x"]  # x backfilled the vetoed 'a' slot
-    assert sink == [1, 2, 3]  # every appended id sinks, vetoed one included
-
-
-def test_backup_fleet_replaces_vetoed_extras_until_pool_or_attempt_bound():
-    import threading
-
-    from resources.lib.nzbget_resolver import (
-        _MAX_VETO_REPLACEMENTS,
-        _submit_extras_until_filled,
-    )
-
-    candidates = [
-        {"link": "u%d" % i, "title": "T%d" % i, "score": 100 - i} for i in range(20)
-    ]
-
-    # Everything vetoed -> attempts stop at remaining + _MAX_VETO_REPLACEMENTS.
-    calls = {"n": 0}
-
-    def append_all(url, name, settings_getter=None, **kw):
-        calls["n"] += 1
-        return (calls["n"], None)
-
-    with patch(_APPEND, side_effect=append_all), patch(
-        "resources.lib.nzbget_resolver._copy_vetoed_after_append", return_value=True
-    ):
-        live = _submit_extras_until_filled(
-            candidates, 2, "k", _settings({}), threading.Event(), []
-        )
-    assert not live  # never reached the live target
-    assert calls["n"] == 2 + _MAX_VETO_REPLACEMENTS  # bounded attempt budget
-
-    # Keeps drawing past vetoed candidates to reach the live target.
-    calls2 = {"n": 0}
-
-    def append_seq(url, name, settings_getter=None, **kw):
-        calls2["n"] += 1
-        return (calls2["n"], None)
-
-    with patch(_APPEND, side_effect=append_seq), patch(
-        "resources.lib.nzbget_resolver._copy_vetoed_after_append",
-        side_effect=lambda nzbid, getter: nzbid in (1, 2),  # first two vetoed
-    ):
-        live2 = _submit_extras_until_filled(
-            candidates, 2, "k", _settings({}), threading.Event(), []
-        )
-    assert live2 == [3, 4]  # skipped two vetoed, filled two live
-    assert calls2["n"] == 4  # within the 2 + 5 attempt bound
 
 
 def _rescue_stub(new_id, counter):
@@ -3586,6 +3187,7 @@ def test_pick_rescue_callable_skips_force_when_foreign_active_present():
     # and skips without ever calling append.
     from types import SimpleNamespace
 
+    from resources.lib import nzbget_resolver
     from resources.lib.nzbget_resolver import _pick_rescue_callable
 
     ctx = SimpleNamespace(settings_getter=_settings({}), dupe=None, submitted_nzbids=[])
@@ -3594,9 +3196,13 @@ def test_pick_rescue_callable_skips_force_when_foreign_active_present():
         _APPEND
     ) as append:
         assert rescue() is None
-    active_by_name.assert_called_once_with(
-        "The.Movie", settings_getter=ctx.settings_getter
-    )
+    # Called once, on a thread-safe SNAPSHOT of the connection settings (the
+    # rescue runs behind the abortable wait, off the resolve thread).
+    active_by_name.assert_called_once()
+    assert active_by_name.call_args.args == ("The.Movie",)
+    snapshot = active_by_name.call_args.kwargs["settings_getter"]
+    expected = nzbget_resolver.nzbget_api._get_settings(ctx.settings_getter)
+    assert snapshot("nzbget_url") == expected[0]
     append.assert_not_called()
     assert ctx.submitted_nzbids == []
 
@@ -3659,7 +3265,7 @@ def test_poll_reports_failure_copy_when_rescue_unavailable_or_fails():
 
 def test_poll_copy_veto_uses_short_grace():
     # With _PROMOTION_GRACE huge but _COPY_VETO_GRACE 0, the COPY branch's short
-    # grace still lets exhaustion/rescue be reached promptly (no ~20s stall).
+    # grace still lets exhaustion/rescue be reached promptly (no ~20 s stall).
     dialog = _Dialog()
     counter = {"n": 0}
     with patch("resources.lib.nzbget_resolver._PROMOTION_GRACE", 9999), patch(
@@ -3729,7 +3335,7 @@ def test_copy_veto_rearms_short_grace_not_full_promotion_grace_while_pending():
     # re-arm branch unconditionally extended by the full _PROMOTION_GRACE,
     # even when the pick died COPY -- defeating the whole point of the short
     # _COPY_VETO_GRACE (a worker that drains moments later would still wait
-    # out the full ~20s stall this change exists to avoid).
+    # out the full ~20 s stall this change exists to avoid).
     state = {
         "current": None,
         "exclude": 1,
@@ -3752,7 +3358,7 @@ def test_copy_veto_rearms_short_grace_not_full_promotion_grace_while_pending():
             {"is_submitting": lambda: True},  # still pending -> re-arm, not rescue
         )
     assert outcome is None
-    # Re-armed on the short grace (~3s out), nowhere near the full 9999s.
+    # Re-armed on the short grace (~3 s out), nowhere near the full 9999 s.
     assert state["promotion_deadline"] < before + 3 + 2
     assert state["promotion_deadline"] > before + 3 - 2
 
@@ -3887,3 +3493,300 @@ def test_handle_poll_failure_copy_status_uses_honest_message():
                 poll_result={"outcome": "failed", "status": status},
             )
     assert seen == ["30231", "30231", "30220"]
+
+
+@pytest.mark.parametrize("cap,expected", [("0", None), ("2", 2), ("-1", -1)])
+def test_manifest_fleet_honors_nzbget_max_backups(cap, expected):
+    # Codex r14: the manifest (_source_urls) fleet obeys the NZBGet cap too.
+    sources = ["https://indexer/{}.nzb".format(i) for i in range(4)]
+    dupe = _manifest_dupe_submission(
+        sources[0],
+        "Movie",
+        {"_source_urls": sources},
+        _settings({"nzbget_max_backups": cap}),
+    )
+    if expected is None:
+        assert dupe is None
+    else:
+        assert dupe["max_backups"] == expected
+
+
+def test_manifest_fleet_ignores_the_nzbdav_fallback_switch():
+    # fallback_streams_enabled is nzbdav-only; only nzbget_max_backups=0
+    # turns manifest backups off.
+    sources = ["https://indexer/{}.nzb".format(i) for i in range(3)]
+    fleet = _manifest_dupe_submission(
+        sources[0],
+        "Movie",
+        {"_source_urls": sources},
+        _settings({"fallback_streams_enabled": "false"}),
+    )
+    assert fleet is not None and len(fleet["backups"]) == 2
+    assert (
+        _manifest_dupe_submission(
+            sources[0],
+            "Movie",
+            {"_source_urls": sources},
+            _settings({"nzbget_max_backups": "0"}),
+        )
+        is None
+    )
+
+
+def test_force_rescue_is_abandoned_on_cancel_and_late_append_deleted():
+    # Codex r19: the FORCE rescue's RPCs/fetch run behind the abortable wait;
+    # a cancel abandons it, and an append landing afterwards is deleted.
+    import threading
+    import time
+    from types import SimpleNamespace
+
+    from resources.lib.nzbget_resolver import _pick_rescue_callable
+    from resources.lib.nzbget_resolver_dupes import RESCUE_ABANDONED
+
+    release = threading.Event()
+    deleted = []
+
+    class _CancelDialog:  # pylint: disable=too-few-public-methods
+        def iscanceled(self):
+            return True
+
+    def _slow_append(*_a, **_k):
+        release.wait(5)
+        return 77, None
+
+    ctx = SimpleNamespace(
+        settings_getter=_settings({}),
+        dupe={"key": "k", "pick_score": 9},
+        submitted_nzbids=[],
+        dialog=_CancelDialog(),
+        cancel_event=threading.Event(),
+    )
+    rescue = _pick_rescue_callable(ctx, "http://i/x.nzb", "The.Movie")
+    with patch(_ACT_NAME, return_value=False), patch(
+        _APPEND, side_effect=_slow_append
+    ), patch(
+        "resources.lib.nzbget_resolver.nzbget_api.cancel_jobs",
+        side_effect=lambda ids, settings_getter=None: deleted.extend(ids),
+    ):
+        start = time.monotonic()
+        assert rescue() is RESCUE_ABANDONED
+        assert time.monotonic() - start < 2
+        release.set()
+        for _ in range(100):
+            if deleted:
+                break
+            time.sleep(0.02)
+    assert deleted == [77]
+
+
+def test_poll_cancel_never_deletes_backups_adopted_from_an_earlier_play():
+    # Codex r24 (P1): a backup the resubmit ledger adopted may be tracked, but
+    # this resolve's cancel must not delete it (another resolve may use it).
+    import threading
+
+    deleted = []
+    queued = []
+    with patch(
+        "resources.lib.nzbget_resolver.nzbget_api.cancel_jobs",
+        side_effect=lambda ids, settings_getter=None: deleted.append(list(ids)),
+    ), patch(
+        "resources.lib.nzbget_resolver.nzbget_api.cancel_queued_jobs",
+        side_effect=lambda ids, settings_getter=None: queued.append(list(ids)),
+    ):
+        _handle_poll_failure(
+            "canceled",
+            5,
+            _settings({}),
+            lambda m: None,
+            cancel_event=threading.Event(),
+            poll_result={"outcome": "canceled", "nzbid": "11", "paused_nzbids": (12,)},
+            submitted_nzbids=[7],
+            adopted_nzbids=[11, 12],
+        )
+    assert _wait_until(lambda: deleted and queued)
+    assert deleted == [[5]] and queued == [[7]]
+
+
+def test_poll_cancel_cleanup_never_blocks_on_a_stalled_nzbget():
+    # Codex r24 (P2): the poll-cancel deletes run in the background.
+    import threading
+    import time
+
+    release = threading.Event()
+    failed = []
+    with patch(
+        "resources.lib.nzbget_resolver.nzbget_api.cancel_jobs",
+        side_effect=lambda *_a, **_k: release.wait(5),
+    ):
+        start = time.monotonic()
+        _handle_poll_failure(
+            "canceled", 5, _settings({}), failed.append, cancel_event=threading.Event()
+        )
+        elapsed = time.monotonic() - start
+        release.set()
+    assert elapsed < 1 and failed == [None]
+
+
+def _wait_until(predicate, timeout=2.0):
+    """Poll ``predicate`` until true: cancel cleanup runs on a daemon thread."""
+    import time as _time
+
+    deadline = _time.monotonic() + timeout
+    while not predicate() and _time.monotonic() < deadline:
+        _time.sleep(0.01)
+    return predicate()
+
+
+def test_manifest_dupe_key_survives_a_rotated_apikey():
+    # Codex r26 (P2): a regenerated manifest with new credentials keeps the
+    # DupeKey, so the resubmit ledger can still match NZBGet's held backups.
+    def _dupe(secret):
+        sources = [
+            "https://indexer/get/{}?apikey={}&t=get".format(i, secret) for i in range(3)
+        ]
+        return _manifest_dupe_submission(
+            sources[0], "Movie", {"_source_urls": sources}, _settings({})
+        )
+
+    assert _dupe("OLD")["key"] == _dupe("NEW")["key"]
+
+
+def test_owned_promotion_matches_a_string_nzbid():
+    # Codex r35 (P2): listgroups may send the promoted NZBID as a string.
+    from resources.lib.nzbget_resolver import _owned_nzbid
+
+    assert _owned_nzbid("43", {"owned_nzbids": lambda: [42, 43]})
+    assert not _owned_nzbid("44", {"owned_nzbids": lambda: [42, 43]})
+
+
+def test_queue_era_successes_are_never_stale():
+    # Codex r35 (P2): with the preflight history unknown, a same-key job that
+    # was queued during the fleet and finished later stays playable.
+    from resources.lib.nzbget_resolver import _stale_successes
+
+    fleet = {
+        "owned_nzbids": lambda: [42],
+        "preexisting_successes": [7, "9"],
+        "queue_era_nzbids": [9],
+    }
+    assert _stale_successes("k", _settings({}), fleet) == (7,)
+
+
+# --- the cancel menu's "go back, keep it downloading" ------------------------
+
+
+def test_poll_returns_detached_when_the_user_went_back():
+    def getter(k, d=""):
+        return {"nzbget_url": "http://box"}.get(k, d)
+
+    dialog = _Dialog()
+    dialog.detached = True
+    with patch(
+        "resources.lib.nzbget_resolver.nzbget_api.group_status",
+        return_value={"present": True, "status": "DOWNLOADING", "percent": 10},
+    ) as group:
+        result = poll_nzbget_job(
+            42, dialog, _Monitor(), timeout=60, settings_getter=getter
+        )
+    assert result == {"outcome": "detached", "nzbid": 42}
+    group.assert_not_called()
+
+
+def test_handle_poll_failure_detached_deletes_nothing():
+    import threading
+
+    ev = threading.Event()
+    messages = []
+    with patch("resources.lib.nzbget_resolver.nzbget_api.cancel_jobs") as cancel, patch(
+        "resources.lib.nzbget_resolver.nzbget_api.cancel_queued_jobs"
+    ) as cancel_queued:
+        handled, leave = _handle_poll_failure(
+            "detached", 5, _settings({}), messages.append, cancel_event=ev
+        )
+    assert (handled, leave) == (True, True)
+    assert not ev.is_set()
+    _time_module.sleep(0.05)
+    cancel.assert_not_called()
+    cancel_queued.assert_not_called()
+    assert messages == ["Left downloading in NZBGet"]
+
+
+def test_resolve_detached_resolves_false_and_keeps_the_job():
+    plugin = sys.modules["xbmcplugin"]
+    plugin.setResolvedUrl = MagicMock()
+    with patch(
+        "resources.lib.nzbget_resolver.nzbget_api.append_nzb",
+        return_value=(42, None),
+    ), patch(
+        "resources.lib.nzbget_resolver.poll_nzbget_job",
+        return_value={"outcome": "detached", "nzbid": 42},
+    ), patch(
+        "resources.lib.nzbget_resolver.nzbget_api.cancel_jobs"
+    ) as cancel:
+        resolve_and_play_nzbget(
+            7,
+            {"nzburl": "http://i/x.nzb", "title": "X"},
+            settings_getter=_full_settings(),
+        )
+    _time_module.sleep(0.05)
+    cancel.assert_not_called()
+    assert plugin.setResolvedUrl.call_args[0][1] is False
+
+
+def test_a_finished_download_is_not_played_after_going_back():
+    from resources.lib import nzbget_resolver
+
+    ctx = MagicMock()
+    ctx.dialog = _Dialog()
+    ctx.dialog.detached = True
+    ctx.dupe = None
+    with patch.object(nzbget_resolver, "record_download"), patch.object(
+        nzbget_resolver, "_resolve_completed_smb"
+    ) as smb:
+        nzbget_resolver._play_completed_download(ctx, "/dl/X", "X", None, None)
+    smb.assert_not_called()
+    ctx.on_failure.assert_called_once_with(None)
+    ctx.on_success.assert_not_called()
+
+
+def test_going_back_during_the_reuse_probe_sends_nothing():
+    from resources.lib import nzbget_resolver
+
+    ctx = MagicMock()
+    ctx.season_pack_record = None
+    ctx.dialog = _Dialog()
+    ctx.dialog.detached = True
+    with patch.object(
+        nzbget_resolver, "_gone_completed_folder", return_value=None
+    ), patch.object(
+        nzbget_resolver, "_reuse_completed_job", return_value=None
+    ), patch.object(
+        nzbget_resolver, "_submit_poll_resolve"
+    ) as submit:
+        leave = nzbget_resolver._reuse_or_submit(
+            ctx, "http://i/x.nzb", "X", {"dest_dir": "/dl/X"}, (None, None)
+        )
+    assert leave is False
+    submit.assert_not_called()
+    ctx.on_failure.assert_called_once_with(None)
+
+
+def test_going_back_during_the_fleets_completed_copy_check_ends_quietly():
+    from resources.lib import nzbget_resolver
+
+    ctx = MagicMock()
+    ctx.dupe = {"key": "k"}
+    ctx.dialog = _Dialog()
+    ctx.dialog.detached = True
+    ctx.cancel_event.is_set.return_value = False
+    ctx.bulk_completed_url = None
+    with patch(
+        "resources.lib.nzbget_fleet_run.submit_fleet",
+        return_value=(None, "No readable video in the completed download"),
+    ), patch.object(nzbget_resolver, "poll_nzbget_job") as poll:
+        leave = nzbget_resolver._submit_poll_resolve(
+            ctx, "http://i/x.nzb", "X", None, None
+        )
+    assert leave is False
+    poll.assert_not_called()
+    ctx.on_failure.assert_called_once_with(None)

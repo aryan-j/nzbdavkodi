@@ -219,7 +219,13 @@ def _attach_selection_candidates_streaming(
     settle_deadline = [None]
     max_workers = min(max_candidates, _fs._MAX_FALLBACKS)
 
+    stop_event = selected.get("_fallback_stop") if isinstance(selected, dict) else None
+
     def _start_candidate_fetch():
+        # Opt-in stop hook (the NZBGet fleet sets it on cancel/shutdown): no
+        # NEW manifest fetch starts once it fires; in-flight ones finish.
+        if stop_event is not None and stop_event.is_set():
+            candidate_exhausted[0] = True
         if candidate_exhausted[0]:
             return False
         if pending_to_start:
@@ -261,8 +267,7 @@ def _attach_selection_candidates_streaming(
             selected_ready[0]
             and selected_can_match[0]
             and len(candidates) < max_candidates
-            and active_candidates[0] > 0
-            and active_candidates[0] < max_workers
+            and 0 < active_candidates[0] < max_workers
             and not candidate_exhausted[0]
         )
 
@@ -289,14 +294,18 @@ def _attach_selection_candidates_streaming(
     ):
         return True
 
-    if include_selected_manifest:
+    # The same opt-in stop hook guards the selected manifest: a fleet that was
+    # canceled while an earlier lookup ran must not start a new indexer grab.
+    if include_selected_manifest and not (
+        stop_event is not None and stop_event.is_set()
+    ):
         active[0] += 1
         _fs._start_selection_manifest_fetch("selected", -1, selected, result_queue)
 
     def _receive_next():
-        # Returns (action, message) where action is "got" (message is the
-        # (kind, index, target) tuple), "return_true", "settle_expired", or
-        # "continue".
+        # Returns (action, message) where action is ``got`` (message is the
+        # (kind, index, target) tuple), ``return_true``, ``settle_expired``, or
+        # ``continue``.
         try:
             if settle_pending[0]:
                 # A cap-fill is held pending an earlier in-flight peer; wait at

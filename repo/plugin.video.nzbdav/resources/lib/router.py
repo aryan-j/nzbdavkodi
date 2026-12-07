@@ -25,7 +25,10 @@ import xbmcplugin
 # are kept here as router attributes even where this module no longer references
 # them directly: the suite patches several via ``resources.lib.router.<name>`` and
 # the moved sibling helpers reach them through that namespace at call time.
-from resources.lib import telemetry  # noqa: F401
+from resources.lib import (
+    search_progress,
+    telemetry,  # noqa: F401
+)
 from resources.lib.download_ledger import downloaded_pubdate_epochs  # noqa: F401
 from resources.lib.fallback_streams import (  # noqa: F401
     FALLBACK_CANDIDATES_DISABLED,
@@ -41,6 +44,8 @@ from resources.lib.i18n import addon_name as _addon_name
 from resources.lib.i18n import fmt as _fmt
 from resources.lib.i18n import string as _string
 from resources.lib.nzbdav_api import get_completed_jobs
+from resources.lib.playback_backend import get_backend
+from resources.lib.playback_backend import get_setting as _get_backend_setting
 
 # Cohesive helper groups split into sibling modules to keep this router below
 # Codacy's 500-NLOC file gate. Re-exported here so the test suite's
@@ -79,7 +84,6 @@ from resources.lib.router_dispatch import (  # noqa: F401
     _redact_route_params,
     _route_clear_cache,
     _route_configure_excluded_groups,
-    _route_configure_preferred_groups,
     _route_install_player,
     _route_install_player_other,
     _route_manage_indexers,
@@ -111,7 +115,6 @@ from resources.lib.router_play import (  # noqa: F401
     _attach_nzbget_dupe,
     _ensure_nzbget_completed_hint,
     _extract_search_params,
-    _filtered_or_prompt,
     _handle_play_auto_select,
     _handle_play_filter_and_select,
     _handle_play_resolve_selection,
@@ -140,7 +143,6 @@ from resources.lib.router_poster import (  # noqa: F401
 from resources.lib.router_scriptplay import (  # noqa: F401
     _script_play_auto_select,
     _script_play_filter_autoselect_tag,
-    _script_play_filtered_or_prompt,
     _script_play_log_route,
     _script_play_picker_and_resolve,
     _script_play_recover_episode_info,
@@ -161,6 +163,7 @@ from resources.lib.router_search import (  # noqa: F401
     _hydra_duplicate_lookup_enabled,
     _LookupDoneJobs,
     _nzbget_mode_enabled,
+    _progress_name,
     _provider_error_message,
     _result_pubdate_consistent_with_downloads,
     _result_size_bytes,
@@ -169,18 +172,21 @@ from resources.lib.router_search import (  # noqa: F401
 )
 from resources.lib.router_settings import (  # noqa: F401
     _addon_instance,
+    _cancelled_on_close,
     _close_loading_dialog,
     _get_addon_setting,
     _open_loading_dialog,
+    _open_search_progress,
     _resolve_episode_tvdb_id,
+    _resolve_movie_imdb_id,
     _script_settings_paths,
     _script_stage_paths,
     _settings_getter_or_addon_default,
     _show_error_dialog,
     _snapshot_settings_getter,
     _translate_path,
-    _update_loading_dialog,
 )
+from resources.lib.streamnzb_player import play_streamnzb
 
 _ORIGINAL_URLOPEN = urlopen
 
@@ -194,7 +200,9 @@ _SCRIPT_SETTINGS_PATH = (
 
 
 def _script_play_stage(message):
-    xbmc.log("NZB-DAV: Script play stage: {}".format(message), xbmc.LOGINFO)
+    xbmc.log(
+        ("NeNeTeePee-Stream-Kodi: Script play stage: {}").format(message), xbmc.LOGINFO
+    )
     for stage_path in _script_stage_paths():
         try:
             parent = os.path.dirname(stage_path)
@@ -226,10 +234,10 @@ def parse_params(query_string):
         query_string = query_string[1:]
     if not query_string:
         return {}
-    # keep_blank_values=True so a deliberately-empty parameter (e.g.
-    # `&imdb=`) survives instead of vanishing — older callers used the
+    # keep_blank_values=True so a deliberately empty parameter (for example,
+    # `&imdb=`) survives instead of vanishing—older callers used the
     # presence of a key as a signal regardless of value. TODO.md §H.3
-    # Medium: parse_qs silently drops duplicate params. We still take
+    # Medium: parse_qs silently drops duplicate params. The code still takes
     # only `v[0]` (Kodi's plugin URLs don't repeat keys), but at least
     # the drop is visible if a future handler iterates `parsed.items()`.
     parsed = parse_qs(query_string, keep_blank_values=True)
@@ -260,14 +268,14 @@ def route(argv):
 
     Routes the incoming plugin call (provided as the Kodi `sys.argv` list) to
     handlers such as play, search, resolve, settings, install, cache clearing,
-    provider tests, and the main menu. Action routes with side effects will be
+    provider tests, and the main menu. Action routes with side effects are
     followed by a safe resolution call so Kodi does not hang.
 
     Parameters:
         argv (list): The Kodi argv list for the plugin invocation. Expected
             elements:
-            - argv[0]: base plugin URL (e.g., "plugin://...") used to derive
-              the route path
+            - argv[0]: base plugin URL (for example,
+              `plugin://plugin.video.nzbdav/`) used to derive the route path
             - argv[1]: numeric handle for Kodi plugin operations (int)
             - argv[2] (optional): query string containing route parameters
     """
@@ -281,7 +289,10 @@ def route(argv):
 
     safe_params = _redact_route_params(params)
     xbmc.log(
-        "NZB-DAV: Routing path='{}' params={}".format(path, safe_params), xbmc.LOGDEBUG
+        ("NeNeTeePee-Stream-Kodi: Routing path='{}' params={}").format(
+            path, safe_params
+        ),
+        xbmc.LOGDEBUG,
     )
 
     # /play, /search, /direct_play, and the main menu call setResolvedUrl /
@@ -296,7 +307,9 @@ def route(argv):
         _dispatch_action_route(path, params)
     except Exception as e:
         xbmc.log(
-            "NZB-DAV: Unhandled error in route for path='{}': {}".format(path, e),
+            (
+                "NeNeTeePee-Stream-Kodi: Unhandled error in route for path='{}': {}"
+            ).format(path, e),
             xbmc.LOGERROR,
         )
         _safe_resolve_handle(handle)
@@ -305,14 +318,29 @@ def route(argv):
     _safe_resolve_handle(handle)
 
 
+# The title keeps a literal "None": it can be a real title, and it is what
+# gets searched. An episode title of "None" is cleared like the rest, so the
+# playback label falls back to the show name and episode number.
+_TITLE_PARAMS = ("title",)
+
+
 def _clean_params(params):
-    """Convert TMDBHelper '_' placeholders to empty strings.
+    """Convert TMDBHelper's empty-field placeholders to empty strings.
 
     TMDBHelper fills empty template fields with a literal underscore when
     calling external players; see PlayerConfig docs:
     https://github.com/jurialmunkey/plugin.video.themoviedb.helper/wiki/PlayerConfig
+
+    Forks built on the older TMDBHelper player format a field they know but
+    have no value for (an IMDb or TVDB id, a year, an air date) as the text
+    "None". That is no id or date either, so it is cleared the same way.
     """
-    return {k: ("" if v == "_" else v) for k, v in params.items()}
+    cleaned = {}
+    for key, value in params.items():
+        if value == "_" or (value == "None" and key not in _TITLE_PARAMS):
+            value = ""
+        cleaned[key] = value
+    return cleaned
 
 
 def _fallback_candidate_loader_for_selection(selected, results, settings_getter=None):
@@ -369,7 +397,16 @@ def _attach_selected_result_metadata(resolver_params, selected):
 
 
 def _get_script_setting(key, default=""):
-    """Read this addon's setting from settings.xml without Kodi settings APIs."""
+    """Read this addon's setting from settings.xml without Kodi settings APIs.
+
+    Mirrors the ``xbmcaddon`` binding's semantics: the user-saved value
+    when present, else the SCHEMA default from resources/settings.xml —
+    Kodi's profile XML omits settings left at their displayed defaults,
+    so returning ``default`` for those would silently flip filter
+    toggles and blank out the default nzbdav URL on the disk-read
+    paths. ``default`` only applies when the key has no non-empty
+    schema default either.
+    """
     from resources.lib.xml_safety import ParseError, safe_fromstring
 
     for settings_path in _script_settings_paths():
@@ -384,8 +421,21 @@ def _get_script_setting(key, default=""):
             if setting.get("id") != key:
                 continue
             value = setting.text
+            if value is None and key in (
+                "filter_remux_tier_1",
+                "filter_remux_tier_2",
+                "filter_remux_tier_3",
+            ):
+                # Kodi serializes a deliberately cleared tier as an empty element.
+                return ""
             return value if isinstance(value, str) else default
-    return default
+    try:
+        from resources.lib.fallback_streams import _schema_setting_default
+
+        schema_default = _schema_setting_default(key)
+    except Exception:  # pylint: disable=broad-except
+        schema_default = ""
+    return schema_default if schema_default else default
 
 
 def _script_completed_job_for_selection(selected):
@@ -395,7 +445,7 @@ def _script_completed_job_for_selection(selected):
     is keyed by NAME, so a name-only match would reuse the wrong cached stream
     for a distinct same-filename upload. Only return the completed job when its
     size matches the selection (fail-open on unknown size) and the selection's
-    pubdate is consistent with what we downloaded under that name (fail-open
+    pubdate is consistent with what was downloaded under that name (fail-open
     when unknown), so a same-name same-size repost from a different day isn't
     reused.
     """
@@ -415,13 +465,103 @@ def _script_completed_job_for_selection(selected):
         return None
     except Exception as error:  # pylint: disable=broad-except
         xbmc.log(
-            "NZB-DAV: Script completed lookup failed for '{}': {}".format(title, error),
+            (
+                "NeNeTeePee-Stream-Kodi: Script completed lookup failed for '{}': {}"
+            ).format(title, error),
             xbmc.LOGDEBUG,
         )
         return None
 
 
-def _search_all_providers(query, settings_getter=None):
+def _provider_cache_tag(settings_getter):
+    """The provider set searched under ``settings_getter``, for the search cache key.
+
+    ``/play`` forces NZBHydra2 on while the RunScript player follows the
+    settings, and the Prowlarr indexer IDs, enabled direct indexers, and
+    ``max_results`` can change at any time, so each cache entry names exactly
+    what it searched. Cached download links embed the provider API keys, so
+    a key fingerprint is part of the tag too: a rotated key starts a fresh
+    entry.
+    """
+
+    def _on(name):
+        return str(settings_getter(name, "false") or "").lower() == "true"
+
+    from resources.lib.hydra import _DEFAULT_HYDRA_URL
+    from resources.lib.router_search import _DEFAULT_PROWLARR_HOST
+
+    def _url(name, default):
+        # The schema default, as the search itself reads it: a URL left at its
+        # default keys the same entry on both the plugin and RunScript paths.
+        return str(settings_getter(name, default) or "").rstrip("/")
+
+    parts = []
+    if _on("nzbhydra_enabled"):
+        parts.append(
+            "nzbhydra={}|{}".format(
+                _url("hydra_url", _DEFAULT_HYDRA_URL),
+                _secret_fingerprint(settings_getter("hydra_api_key", "")),
+            )
+        )
+    if _on("prowlarr_enabled"):
+        parts.append(
+            "prowlarr={}|{}|{}".format(
+                _url("prowlarr_host", _DEFAULT_PROWLARR_HOST),
+                settings_getter("prowlarr_indexer_ids", "") or "",
+                _secret_fingerprint(settings_getter("prowlarr_api_key", "")),
+            )
+        )
+    if _on("direct_indexers_enabled"):
+        parts.append("direct={}".format(_direct_indexer_fingerprint()))
+    if parts:
+        from resources.lib.direct_indexers import _coerce_max_results
+
+        # Every provider requests at most max_results rows.
+        limit = _coerce_max_results(settings_getter("max_results", "25"))
+        parts.append("max={}".format(limit))
+    return ";".join(parts)
+
+
+def _secret_fingerprint(secret):
+    """A short, non-reversible fingerprint of a credential (``""`` when unset).
+
+    Derived with PBKDF2 rather than a bare digest: it only has to change when
+    the key changes, but it must never make the key cheap to brute-force.
+    """
+    import hashlib
+
+    secret = str(secret or "")
+    if not secret:
+        return ""
+    derived = hashlib.pbkdf2_hmac(
+        "sha256", secret.encode("utf-8"), b"nzbdav-search-cache", 10000
+    )
+    return derived.hex()[:12]
+
+
+def _direct_indexer_fingerprint():
+    """Enabled direct indexers (ID, API URL, key fingerprint); ``?`` if unreadable."""
+    try:
+        from resources.lib.direct_indexers import get_configured_indexers
+
+        indexers = get_configured_indexers()
+    except Exception:  # pylint: disable=broad-except
+        # An unreadable indexer list only costs this entry its cache sharing.
+        return "?"
+    return ",".join(
+        sorted(
+            "{}@{}#{}".format(
+                item.get("id"),
+                item.get("api_url"),
+                _secret_fingerprint(item.get("api_key")),
+            )
+            for item in indexers or []
+            if isinstance(item, dict)
+        )
+    )
+
+
+def _search_all_providers(query, settings_getter=None, outcome=None):
     """
     Search enabled indexer providers and return combined, deduplicated results.
 
@@ -438,6 +578,10 @@ def _search_all_providers(query, settings_getter=None):
             error_message (str or None): Error text when every enabled
                 provider failed or when no providers are enabled; otherwise
                 `None`.
+
+    ``outcome`` (optional dict) gets ``"complete"``: False when any enabled
+    provider failed, even if others returned rows. Callers cache only
+    complete searches.
     """
     _script_play_stage("providers entry")
     search_type = query.search_type
@@ -451,7 +595,7 @@ def _search_all_providers(query, settings_getter=None):
     settings_getter = _settings_getter_or_addon_default(settings_getter)
 
     # Provider defaults mirror settings.xml. Runtime setting read failures still
-    # use the explicit defaults passed through _get_addon_setting above.
+    # use the explicit defaults passed through _get_addon_setting earlier.
     nzbhydra_enabled = settings_getter("nzbhydra_enabled", "false").lower() == "true"
     prowlarr_enabled = settings_getter("prowlarr_enabled", "false").lower() == "true"
     direct_indexers_enabled = (
@@ -471,6 +615,8 @@ def _search_all_providers(query, settings_getter=None):
         )
 
     tvdb = _resolve_episode_tvdb_id(search_type, tvdb, tmdb_id, imdb, settings_getter)
+    imdb = _resolve_movie_imdb_id(search_type, imdb, tmdb_id, settings_getter)
+    search_progress.ids_resolved(tvdb=tvdb, imdb=imdb)
 
     provider_settings_getter = _snapshot_settings_getter(
         settings_getter, _PROVIDER_SEARCH_SETTING_DEFAULTS
@@ -483,6 +629,7 @@ def _search_all_providers(query, settings_getter=None):
         "episode": episode,
         "tvdb": tvdb,
     }
+    direct_outcome = {}
     provider_jobs = _build_provider_jobs(
         nzbhydra_enabled,
         prowlarr_enabled,
@@ -490,9 +637,19 @@ def _search_all_providers(query, settings_getter=None):
         search_args,
         common_kwargs,
         provider_settings_getter,
+        direct_outcome=direct_outcome,
     )
 
+    search_progress.search_started(
+        [_progress_name(key, label) for key, label, _f, _a, _k in provider_jobs]
+    )
     provider_outcomes = _run_provider_jobs(provider_jobs)
+    if outcome is not None:
+        # The direct-indexer fan-out returns surviving rows without an error
+        # when only some indexers failed; it reports that partial state here.
+        outcome["complete"] = not any(
+            error for _label, (_rows, error) in provider_outcomes
+        ) and direct_outcome.get("complete", True)
     return _collect_provider_outcomes(provider_outcomes)
 
 
@@ -505,19 +662,28 @@ def _collect_provider_outcomes(provider_outcomes):
     result; otherwise ``None``.
     """
     all_results = []
+    hydra_results = []
     errors = []
     for provider_label, outcome in provider_outcomes:
         provider_results, provider_error = outcome
         if provider_error:
             xbmc.log(
-                "NZB-DAV: {} search error: {}".format(provider_label, provider_error),
+                ("NeNeTeePee-Stream-Kodi: {} search error: {}").format(
+                    provider_label, provider_error
+                ),
                 xbmc.LOGWARNING,
             )
             errors.append(provider_error)
         else:
             all_results.extend(provider_results)
+            if provider_label == "NZBHydra2":
+                hydra_results.extend(provider_results)
 
     deduped = _dedupe_results_by_link(all_results)
+    if hydra_results:
+        from resources.lib.hydra import _cache_search_uploads
+
+        _cache_search_uploads(deduped, hydra_results)
 
     if not deduped and errors:
         return [], errors[0]
@@ -564,16 +730,17 @@ def _handle_direct_play(handle, params):
     """Resolve a primary stream URL through stream_proxy and hand
     Kodi the proxy URL via setResolvedUrl.
 
-    Returns a single proxy URL to Kodi — when an article fails on the
+    Returns a single proxy URL to Kodi—when an article fails on the
     primary upstream, stream_proxy validates the fallback (HEAD +
     100×4 KiB SHA256 sweep) and continues serving Kodi the same
     response stream from the new upstream's matching offset, with no
     Player.Stop / no rewind to t=0 / no visible blip.
 
-    Triggered via ``Player.Open({"file": "plugin://plugin.video.nzbdav/direct_play?..."})``
+    Triggered via a ``Player.Open`` call whose ``file`` is a
+    ``plugin://plugin.video.nzbdav/direct_play`` URL
     so the handle is real and setResolvedUrl actually starts playback.
     """
-    # Reject non-http(s) URLs before any HEAD: urlopen will happily
+    # Reject URLs that aren't HTTP or HTTPS before any HEAD: urlopen happily
     # dereference file:// (reading arbitrary local files) and ftp://,
     # and a junk scheme can throw deep inside urllib. _validate_url
     # is shared with stream_proxy so the policy stays consistent.
@@ -582,7 +749,10 @@ def _handle_direct_play(handle, params):
     primary_url_raw = params.get("primary_url", "")
     fallback_urls_raw = params.get("fallback_urls", "[]")
     if not primary_url_raw:
-        xbmc.log("NZB-DAV: /direct_play missing primary_url", xbmc.LOGERROR)
+        xbmc.log(
+            ("NeNeTeePee-Stream-Kodi: /direct_play missing primary_url"),
+            xbmc.LOGERROR,
+        )
         xbmcplugin.setResolvedUrl(handle, False, xbmcgui.ListItem())
         return
     primary_url, primary_auth = _direct_play_split_auth(primary_url_raw)
@@ -592,7 +762,7 @@ def _handle_direct_play(handle, params):
         _validate_url(primary_url)
     except (ValueError, TypeError):
         xbmc.log(
-            "NZB-DAV: /direct_play rejecting non-http(s) primary",
+            "NeNeTeePee-Stream-Kodi: /direct_play rejecting non-http(s) primary",
             xbmc.LOGERROR,
         )
         xbmcplugin.setResolvedUrl(handle, False, xbmcgui.ListItem())
@@ -601,15 +771,49 @@ def _handle_direct_play(handle, params):
     _primary_len, primary_err = _direct_play_head_length(primary_url, primary_auth)
     if primary_err:
         xbmc.log(
-            "NZB-DAV: /direct_play primary HEAD failed: {}".format(primary_err),
+            ("NeNeTeePee-Stream-Kodi: /direct_play primary HEAD failed: {}").format(
+                primary_err
+            ),
             xbmc.LOGERROR,
         )
         xbmcplugin.setResolvedUrl(handle, False, xbmcgui.ListItem())
         return
 
     _direct_play_prepare_and_serve(
-        handle, primary_url, primary_auth, fallback_urls, _validate_url
+        handle, primary_url, primary_auth, fallback_urls, _validate_url, params=params
     )
+
+
+def _requested_episode_rows(  # pylint: disable=too-many-arguments
+    results, search_type, season, episode, air_date="", title=""
+):
+    """On an episode search, drop rows that name a different episode.
+
+    The cache keeps the provider's full answer; this runs on every read, so
+    the no-results check, both picker views and the result count all see the
+    requested episode only (see ``filter.drop_other_episodes``). ``air_date``
+    is the player's ``premiered`` token; it picks the right night of a show
+    whose releases are named by date.
+    """
+    if search_type != "episode":
+        return results
+    from resources.lib.filter import drop_other_episodes, drop_other_shows
+
+    results = drop_other_episodes(results, (season, episode), air_date=air_date)
+    return drop_other_shows(results, title)
+
+
+def _requested_movie_rows(results, search_type, year, title=""):
+    """On a movie search, drop rows clearly dated for another year.
+
+    Runs on every read of the cached provider answer, like
+    ``_requested_episode_rows`` (see ``filter.drop_other_years``).
+    """
+    if search_type != "movie":
+        return results
+    from resources.lib.filter import drop_other_years, drop_tv_episodes
+
+    return drop_tv_episodes(drop_other_years(results, year, title))
 
 
 def _handle_play(handle, params):
@@ -625,13 +829,16 @@ def _handle_play(handle, params):
     Parameters:
         handle (int): Kodi plugin handle used to report a resolved URL or to
             end the request.
-        params (dict): Query parameters from the plugin URL (e.g., "type",
-            "title", "year", "imdb", "season", "episode"); TMDBHelper may
+        params (dict): Query parameters from the plugin URL (for example, `type`,
+            `title`, `year`, `imdb`, `season`, `episode`); TMDBHelper may
             provide "_" placeholders which are normalized.
     """
     from resources.lib.http_util import notify
 
     params = _clean_params(params)
+    if get_backend(_get_backend_setting) == "streamnzb":
+        play_streamnzb(params, _get_backend_setting, handle=handle)
+        return
     search_type, title, year, imdb, tvdb, tmdb_id, season, episode = (
         _extract_search_params(params)
     )
@@ -651,10 +858,21 @@ def _handle_play(handle, params):
         _show_error_dialog(search_error)
         xbmcplugin.setResolvedUrl(handle, False, xbmcgui.ListItem())
         return
+    results = _requested_episode_rows(
+        results,
+        search_type,
+        season,
+        episode,
+        air_date=params.get("premiered", ""),
+        title=title,
+    )
+    results = _requested_movie_rows(results, search_type, year, title)
 
     if not results and pack_result is None:
         xbmc.log(
-            "NZB-DAV: Search stage: no results found for '{}'".format(title),
+            ("NeNeTeePee-Stream-Kodi: Search stage: no results found for '{}'").format(
+                title
+            ),
             xbmc.LOGINFO,
         )
         notify(_addon_name(), _fmt(30087, title), 3000)
@@ -669,6 +887,7 @@ def _handle_play(handle, params):
         notify,
         identity,
         pack_result=pack_result,
+        requested_series=title if search_type == "episode" else None,
     )
 
 
@@ -685,12 +904,16 @@ def _handle_search(handle, params):
 
     Parameters:
         handle (int): Kodi plugin handle provided by the caller (sys.argv[1]).
-        params (dict): Route query parameters (e.g., keys: "type", "title",
-            "year", "imdb", "season", "episode", "tmdb_id").
+        params (dict): Route query parameters (for example, keys: `type`, `title`,
+            `year`, `imdb`, `season`, `episode`, `tmdb_id`).
     """
     from resources.lib.http_util import notify
 
     params = _clean_params(params)
+    if get_backend(_get_backend_setting) == "streamnzb":
+        xbmcplugin.endOfDirectory(handle)
+        play_streamnzb(params, _get_backend_setting)
+        return
     search_type, title, year, imdb, tvdb, tmdb_id, season, episode = (
         _extract_search_params(params)
     )
@@ -698,6 +921,8 @@ def _handle_search(handle, params):
     title, season, episode = _lookup_search_episode_args(
         params, search_type, title, season, episode, imdb
     )
+    if search_type == "episode":
+        params.update(title=title, season=season, episode=episode)
     _attach_episode_context(params, params, title=title, season=season, episode=episode)
     pack_result = _season_pack_result(params.get("_episode_context"))
 
@@ -709,10 +934,21 @@ def _handle_search(handle, params):
         _show_error_dialog(search_error)
         xbmcplugin.endOfDirectory(handle, succeeded=False)
         return
+    results = _requested_episode_rows(
+        results,
+        search_type,
+        season,
+        episode,
+        air_date=params.get("premiered", ""),
+        title=title,
+    )
+    results = _requested_movie_rows(results, search_type, year, title)
 
     if not results and pack_result is None:
         xbmc.log(
-            "NZB-DAV: Search stage: no results found for '{}'".format(title),
+            ("NeNeTeePee-Stream-Kodi: Search stage: no results found for '{}'").format(
+                title
+            ),
             xbmc.LOGINFO,
         )
         notify(_addon_name(), _fmt(30087, title), 3000)
@@ -727,6 +963,7 @@ def _handle_search(handle, params):
         year,
         notify,
         pack_result=pack_result,
+        requested_series=title if search_type == "episode" else None,
     )
 
 
@@ -735,53 +972,76 @@ def _handle_script_play(params):
     Run the TMDBHelper player flow from a RunScript action.
 
     This path intentionally avoids plugin handle APIs. On CoreELEC/Kodi 21,
-    asking Kodi to open plugin://plugin.video.nzbdav/... as a playable URL can
+    asking Kodi to open a ``plugin://plugin.video.nzbdav/`` path as a playable URL can
     crash before this addon's router is invoked. RunScript enters Python
     directly, shows the NZB picker, then starts playback via resolve_and_play().
     """
     from resources.lib.http_util import notify
 
     params = _clean_params(params)
+    if get_backend(_get_script_setting) == "streamnzb":
+        play_streamnzb(params, _get_script_setting)
+        return
     search_type, title, year, imdb, tvdb, tmdb_id, season, episode = (
         _extract_search_params(params)
     )
 
     _script_play_log_route(params, search_type, title, imdb)
 
+    # Read before the progress window opens: the focused-ListItem fallback
+    # probes InfoLabels such as Container(50).ListItem, which Kodi would
+    # resolve against the window's own list while it is up.
     title, season, episode = _script_play_resolve_episode_args(
         params, search_type, title, season, episode, imdb
     )
+    if search_type == "episode":
+        params.update(title=title, season=season, episode=episode)
     _attach_episode_context(params, params, title=title, season=season, episode=episode)
-    pack_result = _season_pack_result(
-        params.get("_episode_context"), settings_getter=_get_script_setting
-    )
 
-    _script_play_stage(
-        "skipping cache for '{}' ({})".format(
-            title,
+    # From here to the picker the search progress window says what is going
+    # on (search_dialog). The finally closes it before the picker opens and
+    # on every early return or exception.
+    progress = _open_search_progress()
+    try:
+        search_progress.identified(
             search_type,
+            title,
+            year=year,
+            season=season,
+            episode=episode,
+            tmdb=tmdb_id,
+            tvdb=tvdb,
+            imdb=imdb,
         )
-    )
-    _script_play_stage(
-        "provider search start for '{}'".format(title),
-    )
-    search_kwargs = dict(
-        year=year, imdb=imdb, season=season, episode=episode, tvdb=tvdb, tmdb_id=tmdb_id
-    )
-    prepared = _script_play_search_filter_tag(
-        params,
-        search_type,
-        title,
-        year,
-        search_kwargs,
-        notify,
-        pack_result=pack_result,
-    )
-    if prepared is None:
+        pack_result = _season_pack_result(
+            params.get("_episode_context"), settings_getter=_get_script_setting
+        )
+
+        search_kwargs = dict(
+            year=year,
+            imdb=imdb,
+            season=season,
+            episode=episode,
+            tvdb=tvdb,
+            tmdb_id=tmdb_id,
+        )
+        prepared = _script_play_search_filter_tag(
+            params,
+            search_type,
+            title,
+            year,
+            search_kwargs,
+            notify,
+            pack_result=pack_result,
+            progress=progress,
+        )
+    finally:
+        _close_loading_dialog(progress)
+    if prepared is None or _cancelled_on_close(progress):
         return
-    filtered, total_count, completed_jobs = prepared
+    filtered, all_rows, total_count, completed_jobs = prepared
     _script_play_picker_and_resolve(
-        params, filtered, title, year, total_count, completed_jobs
+        params, filtered, all_rows, title, year, total_count, completed_jobs
     )
 
 

@@ -21,7 +21,7 @@ def _collect_fallback_candidate_jobs(
 ):
     """Filter raw candidates into ``(candidate, nzb_url, title, job_name)`` rows.
 
-    Drops non-dicts, entries missing a link/title, provably-dead URLs, and the
+    Drops non-dicts, entries missing a link/title, provably dead URLs, and the
     active primary's own release.
     """
     candidate_jobs = []
@@ -42,18 +42,23 @@ def _fallback_candidate_row(candidate, index, dead, primary_nzb_url):
     title = candidate.get("title")
     if not nzb_url or not title:
         return None
-    # Never re-admit a provably-dead candidate, and never offer the active
+    # Never re-admit a provably dead candidate, and never offer the active
     # primary as its own backup (the original primary only re-enters the
     # pool after a live cutover demotes it -- handled in stream_proxy).
     if dead is not None and dead.has_url(nzb_url):
         _resolver.xbmc.log(
-            "NZB-DAV: Skipping dead fallback candidate '{}'".format(title),
+            ("NeNeTeePee-Stream-Kodi: Skipping dead fallback candidate '{}'").format(
+                title
+            ),
             _resolver.xbmc.LOGINFO,
         )
         return None
     if primary_nzb_url and nzb_url == primary_nzb_url:
         _resolver.xbmc.log(
-            "NZB-DAV: Skipping primary's own release as a fallback '{}'".format(title),
+            (
+                "NeNeTeePee-Stream-Kodi: Skipping primary's own release "
+                "as a fallback '{}'"
+            ).format(title),
             _resolver.xbmc.LOGINFO,
         )
         return None
@@ -85,7 +90,7 @@ def _submit_one_fallback_candidate(
         )
     except Exception as error:  # pylint: disable=broad-except
         _resolver.xbmc.log(
-            "NZB-DAV: Fallback submit failed for '{}': {}".format(
+            "NeNeTeePee-Stream-Kodi: Fallback submit failed for '{}': {}".format(
                 job_name, _resolver._redact_log(error)
             ),
             _resolver.xbmc.LOGWARNING,
@@ -98,7 +103,10 @@ def _submit_one_fallback_candidate(
     if not nzo_id:
         if submit_error is None:
             _resolver.xbmc.log(
-                "NZB-DAV: Fallback submit did not create job for '{}'".format(job_name),
+                (
+                    "NeNeTeePee-Stream-Kodi: Fallback submit did not create "
+                    "job for '{}'"
+                ).format(job_name),
                 _resolver.xbmc.LOGWARNING,
             )
         return None
@@ -108,23 +116,44 @@ def _submit_one_fallback_candidate(
 def _recover_fallback_submit_error(
     submit_error, nzb_url, job_name, monitor, settings_getter, dead
 ):
-    """Adopt a timed-out fallback submit, or log+mark-dead and return None."""
+    """Adopt an existing nzbdav job for a failed fallback submit, or give up.
+
+    Timeouts probe queue/history repeatedly (the in-flight submit may
+    still land). REFUSED submits (indexer grab quota 403 on the NZB
+    fetch, nzbdav's addurl SSRF reject, any 4xx) probe ONCE: the job
+    name is deterministic per candidate, so a PRIOR session's ingest of
+    this same standby sits in nzbdav's queue/history under the same
+    name and serves without any fresh grab.
+    """
     status = submit_error.get("status")
     nzo_id = None
     if status == "timeout":
         _resolver.xbmc.log(
-            "NZB-DAV: Fallback submit timed out for '{}'; probing "
+            "NeNeTeePee-Stream-Kodi: Fallback submit timed out for '{}'; probing "
             "queue/history in background".format(job_name),
             _resolver.xbmc.LOGWARNING,
         )
         nzo_id = _resolver._adopt_queued_or_completed_job(
             job_name, monitor, settings_getter=settings_getter
         )
+    else:
+        nzo_id = _resolver._find_adoptable_job_during_submit(
+            job_name, settings_getter=settings_getter
+        )
+        if nzo_id:
+            _resolver.xbmc.log(
+                "NZB-DAV: Fallback submit refused for '{}' (status={}); "
+                "adopted prior ingest nzo_id={}".format(job_name, status, nzo_id),
+                _resolver.xbmc.LOGINFO,
+            )
     if not nzo_id:
         if dead is not None and _resolver.is_provably_dead_submit_error(submit_error):
             dead.add(nzb_url=nzb_url)
         _resolver.xbmc.log(
-            "NZB-DAV: Fallback submit skipped for '{}' (status={}): {}".format(
+            (
+                "NeNeTeePee-Stream-Kodi: Fallback submit skipped for "
+                "'{}' (status={}): {}"
+            ).format(
                 job_name, status, _resolver._redact_log(submit_error.get("message", ""))
             ),
             _resolver.xbmc.LOGWARNING,
@@ -135,7 +164,7 @@ def _recover_fallback_submit_error(
 def _adopt_existing_fallback_job(existing_job, nzb_url, title, job_name):
     """Build the fallback-job record for an already-present nzbdav job."""
     _resolver.xbmc.log(
-        "NZB-DAV: Adopting existing fallback job '{}' nzo_id={}".format(
+        "NeNeTeePee-Stream-Kodi: Adopting existing fallback job '{}' nzo_id={}".format(
             job_name, existing_job["nzo_id"]
         ),
         _resolver.xbmc.LOGINFO,
@@ -224,14 +253,18 @@ def _resolve_fallback_candidate_job(
 
 
 def _fallback_streams_enabled(settings_getter=None):
-    """Return whether fallback streams are enabled in Kodi settings."""
+    """Return whether fallback streams are enabled in Kodi settings.
+
+    With no getter, read settings.xml from disk instead of the
+    ``xbmcaddon`` binding: this runs on the fallback submit worker
+    thread, and a concurrent ``CAddon::LoadUserSettings`` from two
+    threads SIGSEGVs inside TinyXML (gdb-confirmed on the extreme
+    harness at prewarm time).
+    """
     try:
         if settings_getter is None:
-            raw = _resolver.xbmcaddon.Addon("plugin.video.nzbdav").getSetting(
-                "fallback_streams_enabled"
-            )
-        else:
-            raw = settings_getter("fallback_streams_enabled", "true")
+            from resources.lib.router import _get_script_setting as settings_getter
+        raw = settings_getter("fallback_streams_enabled", "true")
     except (AttributeError, RuntimeError, TypeError):
         return True
     return str(raw or "").strip().lower() != "false"
@@ -291,7 +324,7 @@ def _playback_active_flag():
 
     The fallback submit worker's ``state["stop"]`` event is in-process and can
     never be set by service.py's player callbacks (a different process), so the
-    worker needs a cross-process signal to know playback ended. We use a
+    worker needs a cross-process signal to know playback ended. It uses a
     DEDICATED ``nzbdav.playing`` window property that service.py sets while
     monitoring and clears only on stop/end -- NOT the ``nzbdav.active`` handoff
     flag, which ``service._check_active()`` consumes (clears) on the first tick
@@ -306,17 +339,17 @@ def _playback_active_flag():
 def _wait_prewarm_or_inactive(state, prewarm_delay, playback_signaled):
     """Wait up to ``prewarm_delay`` seconds, aborting early on stop/inactive.
 
-    Returns True if the worker should ABORT: the in-process stop event is set,
-    or -- only once ``playback_signaled`` is True AND we have positively
+    Returns True if the worker should STOP: the in-process stop event is set,
+    or -- only once ``playback_signaled`` is True AND the worker has positively
     observed the cross-process ``nzbdav.playing`` flag as live at least once --
     that flag is later cleared (playback stopped/ended during the standby
     window). Returns False once the full delay elapses with playback still live.
 
     The "seen live first" latch matters: if playback was never actually
     signaled (the ``_await_playback_start`` cap path, or an unusual handoff
-    where service never set the flag), we never latch, so the worker degrades to
-    a late submit rather than a wrongly-stranded backup -- and a brief startup
-    race where the worker polls before service sets the flag can't abort it.
+    where service never set the flag), the latch never sets, so the worker degrades to
+    a late submit rather than a wrongly stranded backup -- and a brief startup
+    race where the worker polls before service sets the flag can't stop it.
 
     Uses ``Event.wait`` for the polling sleep so a daemon worker never blocks
     Kodi shutdown. Total wait equals ``prewarm_delay``.
@@ -343,7 +376,7 @@ def _prewarm_playback_latch(seen_live):
     """Advance the seen-live latch; return ``(seen_live, should_abort)``.
 
     ``flag is True`` latches that playback was observed live; ``flag is False``
-    once it was live means playback stopped/ended (abort). ``flag is None`` (read
+    once it was live means playback stopped/ended (stop). ``flag is None`` (read
     failed) leaves the latch unchanged and keeps waiting.
     """
     flag = _playback_active_flag()
@@ -366,16 +399,15 @@ def _get_fallback_submit_delay_seconds(settings_getter=None):
     """
     try:
         if settings_getter is None:
-            raw = _resolver.xbmcaddon.Addon("plugin.video.nzbdav").getSetting(
-                "fallback_submit_delay"
-            )
-        else:
-            raw = settings_getter("fallback_submit_delay", "")
+            # Disk read, not the xbmcaddon binding: callable from worker
+            # threads (see _fallback_streams_enabled).
+            from resources.lib.router import _get_script_setting as settings_getter
+        raw = settings_getter("fallback_submit_delay", "")
         value = int(raw) if raw else _resolver._FALLBACK_PREWARM_DELAY_SECONDS
         return value if value >= 0 else _resolver._FALLBACK_PREWARM_DELAY_SECONDS
     except Exception:  # pylint: disable=broad-except
-        # xbmcaddon import failure, unexpected setting shapes, int() on a
-        # MagicMock in tests — all funnel to the documented default.
+        # settings read failure, unexpected setting shapes, int() on a
+        # MagicMock in tests—all funnel to the documented default.
         return _resolver._FALLBACK_PREWARM_DELAY_SECONDS
 
 
@@ -418,7 +450,7 @@ def _resolve_active_fallback_candidates(candidate_list, candidate_loader):
     """Return ``(active_candidates, lookup_disabled)`` for the fallback worker.
 
     Uses the prefetched list when there is no loader; otherwise runs the loader,
-    mapping the disabled sentinel to ``([], True)`` and any error to ``([],
+    mapping the turned-off sentinel to ``([], True)`` and any error to ``([],
     False)`` (logged) so the worker keeps its original branching unchanged.
     """
     if candidate_loader is None:
@@ -427,7 +459,7 @@ def _resolve_active_fallback_candidates(candidate_list, candidate_loader):
         loaded_candidates = candidate_loader()
     except Exception as error:  # pylint: disable=broad-except
         _resolver.xbmc.log(
-            "NZB-DAV: Fallback candidate lookup failed: {}".format(
+            "NeNeTeePee-Stream-Kodi: Fallback candidate lookup failed: {}".format(
                 _resolver._redact_log(error)
             ),
             _resolver.xbmc.LOGWARNING,
@@ -439,7 +471,7 @@ def _resolve_active_fallback_candidates(candidate_list, candidate_loader):
 
 
 def _notify_no_fallback_candidates(candidate_lookup_disabled, settings_getter):
-    """Show the "no fallbacks" toast unless lookup was disabled or off."""
+    """Show the "no fallbacks" toast unless lookup was turned off."""
     if candidate_lookup_disabled or not _resolver._fallback_streams_enabled(
         settings_getter=settings_getter
     ):
@@ -447,7 +479,7 @@ def _notify_no_fallback_candidates(candidate_lookup_disabled, settings_getter):
     try:
         _resolver._notify(_resolver._addon_name(), _resolver._string(30187), 4000)
     except (RuntimeError, OSError):
-        # The "no fallback candidates" toast is cosmetic; a UI failure (e.g.
+        # The "no fallback candidates" toast is cosmetic; a UI failure (for example,
         # during shutdown) must not break the best-effort fallback worker's
         # clean return.
         pass
@@ -466,7 +498,7 @@ def _run_fallback_on_append_hook(state):
         hook()
     except Exception as error:  # pylint: disable=broad-except
         _resolver.xbmc.log(
-            "NZB-DAV: fallback on_append hook failed: {}".format(
+            "NeNeTeePee-Stream-Kodi: fallback on_append hook failed: {}".format(
                 _resolver._redact_log(error)
             ),
             _resolver.xbmc.LOGWARNING,
@@ -589,7 +621,7 @@ def _start_fallback_submit_worker(
             _load_and_submit_fallback_candidates(state, submit_inputs)
         except Exception as error:  # pylint: disable=broad-except
             _resolver.xbmc.log(
-                "NZB-DAV: Fallback submit worker failed: {}".format(
+                "NeNeTeePee-Stream-Kodi: Fallback submit worker failed: {}".format(
                     _resolver._redact_log(error)
                 ),
                 _resolver.xbmc.LOGWARNING,
@@ -611,7 +643,9 @@ def _start_fallback_submit_worker(
         state["thread"] = None
         state["finished"].set()
         _resolver.xbmc.log(
-            "NZB-DAV: Fallback submit worker did not start: {}".format(error),
+            ("NeNeTeePee-Stream-Kodi: Fallback submit worker did not start: {}").format(
+                error
+            ),
             _resolver.xbmc.LOGWARNING,
         )
     return state

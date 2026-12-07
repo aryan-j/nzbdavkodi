@@ -42,7 +42,7 @@ def test_http_get_sends_user_agent(mock_urlopen):
     http_get("http://example.com/api")
 
     request = mock_urlopen.call_args[0][0]
-    assert request.get_header("User-agent") == "NZB-DAV Kodi Addon"
+    assert request.get_header("User-agent") == "NeNeTeePee-Stream-Kodi Addon"
 
 
 @patch("resources.lib.http_util.urlopen")
@@ -102,7 +102,7 @@ def test_http_get_passes_extra_headers_and_reads_with_max_bytes(mock_urlopen):
     assert result == "ok"
 
     request = mock_urlopen.call_args[0][0]
-    assert request.get_header("User-agent") == "NZB-DAV Kodi Addon"
+    assert request.get_header("User-agent") == "NeNeTeePee-Stream-Kodi Addon"
     assert request.get_header("X-test") == "1"
     mock_resp.read.assert_called_once_with(3)
 
@@ -184,13 +184,13 @@ def test_notify_default_duration_does_not_crash():
 
 def test_notify_escapes_builtin_metacharacters():
     """notify must not let a `,` or `)` in heading/message break out of
-    the Notification(...) builtin call. TODO.md §H.2-H15 / §H.3 fix.
+    the Notification builtin call. TODO.md §H.2-H15 / §H.3 fix.
 
     The previous implementation interpolated the upstream-controlled
     text directly into the executebuiltin string, so an apikey-bearing
-    error like "HTTP 401, key=abc)" would terminate the Notification
+    error like "HTTP 401, key=abc)" would end the Notification
     call early and let the rest run as a separate builtin. The escape
-    maps the two structural metacharacters to visually-similar Unicode
+    maps the two structural metacharacters to visually similar Unicode
     that the Kodi parser treats as inert characters.
     """
     import sys
@@ -334,7 +334,7 @@ def test_redact_text_scopes_getnzb_path_credentials_to_url():
 
 def test_redact_text_redacts_digit_prefixed_values():
     """The ``\\1=REDACTED`` backreference must not misfire when the secret value
-    begins with a digit — the literal ``=`` terminates the group, so there is no
+    begins with a digit—the literal ``=`` terminates the group, so there is no
     ``\\1<digit>`` ambiguity."""
     result = redact_text("apikey=123secret token=999 key=0abc&next=1")
 
@@ -348,7 +348,7 @@ def test_redact_text_redacts_digit_prefixed_values():
 
 def test_redact_text_strips_embedded_url_userinfo_password():
     """redact_text must also scrub `scheme://user:pass@host` userinfo when
-    a URL is embedded in a free-form error string (e.g. a urllib/xbmcvfs
+    a URL is embedded in a free-form error string (for example, a urllib/xbmcvfs
     error echoing the NZBGet RPC URL or the smb://user:pass@host root).
     redact_url only handles a parseable URL; this covers the in-text case."""
     msg = "URLError refused smb://alice:supersecret@host/completed/The.Movie"
@@ -366,7 +366,7 @@ def test_redact_text_preserves_userinfo_without_password():
 
 def test_redact_text_redacts_password_containing_at_sign():
     """A password with a literal `@` (common in SMB/NZBGet creds) must be
-    fully scrubbed — the naive userinfo regex stopped at the FIRST `@` and
+    fully scrubbed—the naive userinfo regular expression stopped at the FIRST `@` and
     leaked the tail. Split on the LAST `@` of the authority instead."""
     result = redact_text("refused http://user:p@ss99@box:6789/jsonrpc")
     assert "ss99" not in result
@@ -382,7 +382,7 @@ def test_redact_text_redacts_smb_password_containing_at_sign():
 
 def test_redact_text_redacts_empty_username_password():
     """`smb://:password@host` (guest/anonymous share, empty username) must be
-    redacted — the old regex required a non-empty username and left it
+    redacted—the old regular expression required a non-empty username and left it
     entirely unscrubbed."""
     result = redact_text("SMB error: smb://:GuestPw123@nas.local/completed/X")
     assert "GuestPw123" not in result
@@ -501,7 +501,7 @@ def test_http_post_json_rejects_non_http_scheme():
 
 
 def test_clean_search_query_drops_ampersand():
-    """A literal '&' in the title (e.g. 'Your Friends & Neighbors') must not
+    """A literal '&' in the title (for example, 'Your Friends & Neighbors') must not
     reach the indexer keyword search: release names spell it 'and' or omit it,
     so an '&' token matches nothing and the search returns zero results (#294).
     """
@@ -521,3 +521,38 @@ def test_clean_search_query_leaves_plain_title_untouched():
 def test_clean_search_query_handles_empty_and_none():
     assert clean_search_query("") == ""
     assert clean_search_query(None) == ""
+
+
+def test_http_post_json_stream_sets_length_and_auth(tmp_path):
+    body = b'{"method":"appendfleet","params":[]}'
+    path = tmp_path / "request.json"
+    path.write_bytes(body)
+    response = MagicMock()
+    response.__enter__.return_value = response
+    response.getcode.return_value = 200
+    response.read.return_value = b'{"result":42}'
+
+    def post(request, timeout):
+        assert timeout == 300
+        assert request.get_header("Content-length") == str(len(body))
+        assert request.get_header("Authorization").startswith("Basic ")
+        assert request.data.read() == body
+        return response
+
+    with path.open("rb") as stream, patch(
+        "resources.lib.http_util.urlopen", side_effect=post
+    ):
+        assert (
+            http_post_json(
+                "http://server/jsonrpc", stream, timeout=300, basic_auth=("u", "p")
+            )
+            == '{"result":42}'
+        )
+
+
+def test_notify_balances_both_parenthesis_characters():
+    with patch("xbmc.executebuiltin") as execute:
+        notify("NZBGet", "Invalid parameter (Priority)", 5000)
+    command = execute.call_args.args[0]
+    assert "Invalid parameter ❨Priority❩" in command
+    assert command.count("(") == command.count(")") == 1

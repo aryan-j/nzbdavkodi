@@ -69,7 +69,7 @@ def _augmented_pool_and_first_peer(
 
     Returns ``(augmented, known_first_peer, disabled)``; ``disabled`` is True
     when the augmented pool provably cannot host a fallback peer. Extracted
-    verbatim — every call is preserved in order.
+    verbatim—every call is preserved in order.
     """
     extra_uploads = _fetch_fallback_extra_uploads(selected, settings_getter)
     augmented = chain(results or [], extra_uploads or [])
@@ -90,14 +90,14 @@ def _resolve_fallback_prefetch_settings(settings_getter):
     return _router.fallback_candidate_prefetch_settings(settings_getter=settings_getter)
 
 
-def _fetch_fallback_extra_uploads(selected, settings_getter):
-    """Fetch same-title alternate uploads from Hydra's duplicate API (fail-soft).
+_HYDRA_UPLOADS_CACHE_KEY = "_hydra_duplicate_uploads"
 
-    The picker UX still shows one row per release for clean UI, but the
-    fallback worker needs real same-release/different-upload peers — those are
-    exactly what nzbdav-rs needs to swap to without interrupting playback when
-    the primary stream's articles fail. Returns ``[]`` when the lookup is
-    disabled or raises.
+
+def _fetch_fallback_extra_uploads(selected, settings_getter):
+    """Read same-title uploads from the initial Hydra search snapshot.
+
+    Both backup consumers reuse the selected row's snapshot. Missing peers
+    never trigger another search. Returns ``[]`` when disabled or unavailable.
     """
     import resources.lib.router as _router
 
@@ -105,17 +105,25 @@ def _fetch_fallback_extra_uploads(selected, settings_getter):
         selected, settings_getter=settings_getter
     ):
         return []
+    # Resolve the retained snapshot once per selection: the NZBGet fleet's
+    # duplicate lookup and its fallback loader both ask for the same title.
+    cached = selected.get(_HYDRA_UPLOADS_CACHE_KEY)
+    if isinstance(cached, list):
+        return list(cached)
     from resources.lib.hydra import fetch_release_duplicate_uploads
 
     try:
-        return fetch_release_duplicate_uploads(
+        uploads = fetch_release_duplicate_uploads(
             selected, settings_getter=settings_getter
         )
+        if isinstance(uploads, list):
+            selected[_HYDRA_UPLOADS_CACHE_KEY] = list(uploads)
+        return uploads
     except Exception as error:  # pylint: disable=broad-except
         from resources.lib.http_util import redact_text
 
         xbmc.log(
-            "NZB-DAV: duplicate-uploads lookup raised: {}".format(
+            "NeNeTeePee-Stream-Kodi: duplicate-uploads lookup raised: {}".format(
                 redact_text(str(error))
             ),
             xbmc.LOGDEBUG,

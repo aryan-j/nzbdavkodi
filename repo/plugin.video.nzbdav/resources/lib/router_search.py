@@ -6,8 +6,8 @@
 
 These are the non-test-patched internals behind ``_search_all_providers`` and
 ``_tag_available`` (both of which stay in ``router`` because the suite imports /
-patches them). Names that the suite patches via ``resources.lib.router`` —
-``telemetry``, ``downloaded_pubdate_epochs`` — are
+patches them). Names that the suite patches via ``resources.lib.router``—
+``telemetry``, ``downloaded_pubdate_epochs``—are
 reached at call time through ``import resources.lib.router as _router`` so those
 ``@patch`` decorators keep resolving; everything else is imported normally.
 """
@@ -15,21 +15,30 @@ reached at call time through ``import resources.lib.router as _router`` so those
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import xbmc
+
+from resources.lib import search_progress
 from resources.lib.http_util import pubdate_to_epoch
-from resources.lib.hydra import _DEFAULT_HYDRA_URL
+from resources.lib.hydra import _DEFAULT_HYDRA_URL, _SEARCH_UPLOADS_KEY
 from resources.lib.nzbdav_api import completed_jobs_lookup_done
+
+# settings.xml's prowlarr_host default. The provider snapshot and the search
+# cache tag both seed it, so an unsaved host searches (and keys) the same way
+# on the plugin and RunScript paths.
+_DEFAULT_PROWLARR_HOST = "http://localhost:9696"
 
 # Pre-read defaults for the provider-search settings snapshot
 # (router._search_all_providers wraps every getter in _snapshot_settings_getter
-# seeded from this map, so worker threads never touch Kodi settings).
+# seeded from this map, so worker threads never access Kodi settings).
 # ``hydra_url`` seeds the schema default: the snapshot pre-reads every key, so
 # a URL left at its displayed default (absent from the profile XML) would
 # otherwise snapshot to "" and bypass the ``hydra._DEFAULT_HYDRA_URL`` mirror
-# for the whole provider-search path.
+# for the whole provider-search path. ``prowlarr_host`` seeds its schema
+# default for the same reason.
 _PROVIDER_SEARCH_SETTING_DEFAULTS = {
     "hydra_url": _DEFAULT_HYDRA_URL,
     "hydra_api_key": "",
-    "prowlarr_host": "",
+    "prowlarr_host": _DEFAULT_PROWLARR_HOST,
     "prowlarr_api_key": "",
     "prowlarr_indexer_ids": "",
     "max_results": "25",
@@ -43,8 +52,13 @@ def _build_provider_jobs(
     search_args,
     common_kwargs,
     provider_settings_getter,
+    direct_outcome=None,
 ):
-    """Assemble the (key, label, func, args, kwargs) tuples for enabled providers."""
+    """Assemble the (key, label, func, args, kwargs) tuples for enabled providers.
+
+    ``direct_outcome`` (optional dict) receives the direct-indexer fan-out's
+    ``"complete"`` flag (see ``search_direct_indexers``).
+    """
     provider_jobs = []
 
     if nzbhydra_enabled:
@@ -83,6 +97,8 @@ def _build_provider_jobs(
             indexers=get_configured_indexers(),
             max_results=_read_max_results(provider_settings_getter),
         )
+        if direct_outcome is not None:
+            kwargs["outcome"] = direct_outcome
         provider_jobs.append(
             (
                 "direct indexers",
@@ -94,6 +110,13 @@ def _build_provider_jobs(
         )
 
     return provider_jobs
+
+
+def _progress_name(provider_key, provider_label):
+    """A provider's name as the search progress window words it."""
+    if provider_key == "direct indexers":
+        return search_progress.DIRECT_PROVIDER
+    return provider_label
 
 
 def _run_one_provider(provider_key, _provider_label, search_func, args, kwargs):
@@ -112,9 +135,15 @@ def _run_one_provider(provider_key, _provider_label, search_func, args, kwargs):
                 provider_key, len(results or []), bool(error)
             )
         )
+        search_progress.provider_finished(
+            _progress_name(provider_key, _provider_label), len(results or []), error
+        )
         return results, error
-    except Exception:
+    except Exception as failure:
         provider_failed = True
+        search_progress.provider_finished(
+            _progress_name(provider_key, _provider_label), 0, str(failure)
+        )
         raise
     finally:
         _router.telemetry.log_timing(
@@ -212,10 +241,10 @@ def _dedupe_results_by_link(all_results):
 # is keyed by NAME only, so a name match alone collapses distinct uploads that
 # merely share a filename (a different release/resolution, or a repost at a
 # different retention). The tolerance is generous enough to absorb the gap
-# between an indexer's advertised NZB size and the actually-downloaded bytes
+# between an indexer's advertised NZB size and the bytes actually downloaded
 # (yEnc/par2/rar overhead) so a genuine cache hit is never hidden, while still
-# separating clearly-different files (e.g. a 1080p vs a 2160p sharing a generic
-# filename). True per-upload identity is the article list, but that is not
+# separating clearly different files (for example, a 1080p vs a 2160p sharing a
+# generic filename). True per-upload identity is the article list, but that is not
 # available at picker time without fetching every NZB.
 _COMPLETED_SIZE_MATCH_TOLERANCE = 0.15
 
@@ -243,8 +272,8 @@ def _completed_job_matches_result(result, completed_job):
     upload, disambiguating same-filename collisions by size.
 
     Fails OPEN when either size is unknown (keep the prior name-only behavior
-    rather than hide a real cache hit). A clearly-different size means a
-    different file — do not mark it ``DL`` or reuse its cached stream.
+    rather than hide a real cache hit). A clearly different size means a
+    different file—do not mark it ``DL`` or reuse its cached stream.
     """
     result_size = _result_size_bytes(result)
     try:
@@ -261,8 +290,8 @@ def _completed_job_matches_result(result, completed_job):
 
 # A same-name release posted on a *different day* is a different upload, even
 # when the size matches (a repost / re-rip). nzbdav history records only the
-# download time, never the Usenet post date, so we compare the result's
-# pubdate against the post-dates we captured at submit time (download_ledger).
+# download time, never the Usenet post date, so the check compares the result's
+# pubdate against the post-dates captured at submit time (download_ledger).
 # The tolerance absorbs sub-hour indexer/TZ formatting jitter for the SAME
 # post while still separating day-apart reposts cleanly.
 _PUBDATE_MATCH_TOLERANCE_SECONDS = 3600
@@ -270,14 +299,14 @@ _PUBDATE_MATCH_TOLERANCE_SECONDS = 3600
 
 def _result_pubdate_consistent_with_downloads(result):
     """Return whether a name+size-matched result's pubdate is consistent with
-    what we actually downloaded under that name.
+    what was actually downloaded under that name.
 
-    Fails OPEN (returns True) when we have no recorded pubdate for the name
-    (e.g. downloaded before this feature, or via an external invocation) or
-    the result advertises no parseable pubdate -- we'd rather keep the prior
-    name+size behavior than hide a real cache hit. Returns False only when we
-    DO have recorded pubdates and the result's pubdate matches none of them,
-    i.e. it is a same-name repost posted at a different time.
+    Fails OPEN (returns True) when there is no recorded pubdate for the name
+    (for example, downloaded before this feature, or via an external invocation) or
+    the result advertises no parseable pubdate, because keeping the prior
+    name+size behavior is better than hiding a real cache hit. Returns False only
+    when recorded pubdates DO exist and the result's pubdate matches none of them,
+    that is, it is a same-name repost posted at a different time.
     """
     import resources.lib.router as _router
 
@@ -320,16 +349,17 @@ def _tag_available_nzbget(results, settings_getter=None):
     cached-stream tag uses, gated by the same name+size(+recorded pubdate)
     identity checks. The matched row is attached as ``_nzbget_completed_job``
     so the NZBGet resolver plays the row's completed files directly instead
-    of re-submitting — NZBGet's duplicate check (DupeCheck=yes by default)
+    of re-submitting—NZBGet's duplicate check (DupeCheck=yes by default)
     would dupe-delete a re-submission of a SUCCESS item and fail the resolve.
     Deliberately does NOT attach ``_completed_job``: that hint is the nzbdav
-    cached-stream reuse contract. Always returns a lookup-done mapping — even
-    when the history RPC fails — because the per-selection nzbdav history
+    cached-stream reuse contract. Always returns a lookup-done mapping—even
+    when the history RPC fails—because the per-selection nzbdav history
     fallback it would otherwise trigger is meaningless on the NZBGet path.
     """
     from resources.lib import nzbget_api
 
     completed = nzbget_api.completed_history(settings_getter=settings_getter)
+    matches = []
     for result in results:
         completed_job = completed.get(result.get("title"))
         if (
@@ -337,11 +367,68 @@ def _tag_available_nzbget(results, settings_getter=None):
             and _completed_job_matches_result(result, completed_job)
             and _result_pubdate_consistent_with_downloads(result)
         ):
-            result["_available"] = True
-            result["_nzbget_completed_job"] = completed_job
+            matches.append((result, completed_job))
+    deleted = _deleted_dest_dirs([job for _result, job in matches], settings_getter)
+    for result, completed_job in matches:
+        # History outlives the files (a cleanup job, a manual tidy-up): a row
+        # whose folder is verifiably gone is not "already downloaded".
+        if completed_job.get("dest_dir") in deleted:
+            continue
+        result["_available"] = True
+        result["_nzbget_completed_job"] = completed_job
     if completed_jobs_lookup_done(completed):
         return completed
     return _LookupDoneJobs()
+
+
+def _deleted_dest_dirs(jobs, settings_getter=None):
+    """Return the ``dest_dir`` of each history row whose files are gone.
+
+    Maps every row onto the completed folder the way the resolver will
+    (``nzbget_smb_target``) and asks ``completed_presence`` about them in one
+    time-boxed batch. Costs one small ``config`` RPC plus a few stats, and
+    only when the picker has a match to tag. Anything that can't be checked
+    (no completed folder configured, share not mounted, an error) is left
+    out, so that row keeps its tag.
+    """
+    dest_dirs = [job.get("dest_dir") for job in jobs if job.get("dest_dir")]
+    if not dest_dirs:
+        return set()
+    try:
+        from resources.lib import completed_presence, nzbget_api
+        from resources.lib.nzbget_resolver import _bind_getter
+        from resources.lib.nzbget_resolver_smb import nzbget_smb_target
+
+        root = str(_bind_getter(settings_getter)("nzbget_smb_root", "") or "").strip()
+        if not root:
+            return set()
+        category = nzbget_api._get_settings(settings_getter)[3]
+        base = nzbget_api.completed_base_dir(
+            settings_getter, timeout=nzbget_api._PICKER_RPC_TIMEOUT
+        )
+        folders = {
+            dest_dir: nzbget_smb_target(root, dest_dir, category, base)
+            for dest_dir in dest_dirs
+        }
+        gone = completed_presence.gone_folders(root, folders.values())
+    except Exception as error:  # pylint: disable=broad-except
+        from resources.lib.http_util import redact_text
+
+        xbmc.log(
+            "NeNeTeePee-Stream-Kodi: completed-folder check skipped: {}".format(
+                redact_text(str(error))
+            ),
+            xbmc.LOGDEBUG,
+        )
+        return set()
+    deleted = {dest_dir for dest_dir, folder in folders.items() if folder in gone}
+    if deleted:
+        xbmc.log(
+            "NeNeTeePee-Stream-Kodi: {} finished download(s) are no longer in "
+            "the completed folder; not tagging them as downloaded".format(len(deleted)),
+            xbmc.LOGINFO,
+        )
+    return deleted
 
 
 def _completed_lookup_was_done(completed_jobs):
@@ -388,7 +475,9 @@ def _hydra_lookup_enabled_by_settings(settings_getter):
 
 
 def _hydra_lookup_enabled_by_selection(selected):
-    """Hydra-duplicate gate inferred from the selected row's own fields."""
+    """Recognize retained Hydra peers even when another provider was selected."""
+    if selected.get(_SEARCH_UPLOADS_KEY):
+        return True
     if "indexer" not in selected and "link" not in selected:
         return False
     indexer = str(selected.get("indexer", "") or "").lower()

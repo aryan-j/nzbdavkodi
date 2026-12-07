@@ -124,11 +124,11 @@ def test_note_seek_in_window_trims_prefix_and_serves_lead():
     buf = ReadAheadBuffer(cap_bytes=1024, content_length=10_000)
     buf.append(0, b"ABCDEFGHIJ")
     buf.note_seek(3)  # inside [0, 10): forward seek into the buffered lead
-    # The lead from the seek target is served straight from memory...
+    # The lead from the seek target is served straight from memory;
     assert buf.read_prefix(3, 9) == b"DEFGHIJ"
-    # ...the consumed prefix is gone (read_prefix only serves at base_offset)...
+    # the consumed prefix is gone (read_prefix only serves at base_offset);
     assert buf.read_prefix(0, 9) == b""
-    # ...and the buffered lead was preserved, not discarded for a refetch.
+    # and the buffered lead was preserved, not discarded for a refetch.
     assert buf.next_fetch_offset() == 10
 
 
@@ -356,7 +356,7 @@ def test_stream_upstream_range_no_buffer_unchanged():
         "auth_header": None,
         "content_length": 10_000,
     }
-    # urlopen raising a benign OSError keeps us out of the heavy branches but
+    # urlopen raising a benign OSError keeps the call out of the heavy branches but
     # proves the buffer consult did NOT short-circuit the upstream attempt.
     with patch.object(
         stream_proxy, "urlopen", side_effect=OSError("boom")
@@ -419,11 +419,21 @@ def test_stream_upstream_range_miss_updates_served_high_water():
 
 
 class _FakeMonitor:
+    """Kodi-faithful monitor: ``waitForAbort(t <= 0)`` blocks forever in Kodi.
+
+    Real Kodi 21 treats a non-positive (or omitted) timeout as an infinite
+    wait, so the double refuses it instead of returning instantly.
+    """
+
     def __init__(self, abort_after=None):
         self._calls = 0
         self._abort_after = abort_after
 
-    def waitForAbort(self, _timeout=0.0):
+    def waitForAbort(self, timeout=-1):
+        if timeout is None or timeout <= 0:
+            raise AssertionError(
+                "waitForAbort({!r}) blocks forever in Kodi".format(timeout)
+            )
         self._calls += 1
         if self._abort_after is not None and self._calls >= self._abort_after:
             return True
@@ -497,6 +507,29 @@ def test_run_readahead_prefetch_repoints_to_url_after_fallback_cutover():
     assert len(seen) > 1  # it kept prefetching from the new source
 
 
+def test_run_readahead_prefetch_loop_guard_never_blocks_forever():
+    """Regression: the loop guard used ``waitForAbort(0)``, which never returns
+    on real Kodi, so the daemon prefetched nothing on devices. The guard must
+    poll ``abortRequested()`` and still fill the window."""
+    proxy = _make_proxy()
+    content_length = 300_000
+    buf = ReadAheadBuffer(cap_bytes=10 * 1024 * 1024, content_length=content_length)
+    ctx = {
+        "remote_url": "http://webdav/x.mkv",
+        "auth_header": None,
+        "content_length": content_length,
+        _READAHEAD_BUFFER_KEY: buf,
+    }
+    monitor = _FakeMonitor()
+    with patch("xbmc.Monitor", return_value=monitor), patch.object(
+        _StreamHandler,
+        "_fetch_primary_range_bytes",
+        staticmethod(lambda _u, _a, start, end, _c: b"Q" * (end - start + 1)),
+    ):
+        proxy._run_readahead_prefetch(ctx)
+    assert buf.next_fetch_offset() == content_length
+
+
 def test_run_readahead_prefetch_bounded_by_cap():
     proxy = _make_proxy()
     content_length = 50 * 1024 * 1024
@@ -512,7 +545,7 @@ def test_run_readahead_prefetch_bounded_by_cap():
     def fake_fetch(_url, _auth, start, end, _clen):
         return b"Y" * (end - start + 1)
 
-    # Abort quickly so the throttle loop does not spin forever once full.
+    # Stop quickly so the throttle loop does not spin forever once full.
     monitor = _FakeMonitor(abort_after=200)
     with patch("xbmc.Monitor", return_value=monitor), patch.object(
         _StreamHandler, "_fetch_primary_range_bytes", staticmethod(fake_fetch)
@@ -567,7 +600,7 @@ def test_run_readahead_prefetch_swallows_exceptions():
     def boom(*_a, **_k):
         raise RuntimeError("kaboom")
 
-    # Abort after a couple loops so the swallowed exception path returns.
+    # Stop after a couple loops so the swallowed exception path returns.
     monitor = _FakeMonitor(abort_after=3)
     with patch("xbmc.Monitor", return_value=monitor), patch.object(
         _StreamHandler, "_fetch_primary_range_bytes", staticmethod(boom)
@@ -611,7 +644,7 @@ def test_run_readahead_prefetch_aborts_on_waitforabort():
     def fake_fetch(_url, _auth, start, end, _clen):
         return b"Y" * (end - start + 1)
 
-    monitor = _FakeMonitor(abort_after=1)  # abort immediately
+    monitor = _FakeMonitor(abort_after=1)  # stop immediately
     with patch("xbmc.Monitor", return_value=monitor), patch.object(
         _StreamHandler, "_fetch_primary_range_bytes", staticmethod(fake_fetch)
     ):

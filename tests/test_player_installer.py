@@ -2,6 +2,7 @@
 # Copyright (C) 2026 nzbdav contributors
 
 import json
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from resources.lib.player_installer import (
@@ -122,7 +123,7 @@ def test_player_json_uses_script_handoff_instead_of_plugin_media_url():
     assert "type=movie" in PLAYER_JSON["play_movie"]
     assert "title={title_url}" in PLAYER_JSON["play_movie"]
     # tmdb_id must be forwarded so resolver can clear TMDBHelper bookmarks
-    assert "tmdb_id={tmdb_id}" in PLAYER_JSON["play_movie"]
+    assert "tmdb_id={tmdb}" in PLAYER_JSON["play_movie"]
     assert PLAYER_JSON["play_episode"].startswith(
         "executebuiltin://RunScript("
         "special://home/addons/plugin.video.nzbdav/addon.py,tmdb_play,"
@@ -132,18 +133,26 @@ def test_player_json_uses_script_handoff_instead_of_plugin_media_url():
     assert "plugin.video.nzbdav" in PLAYER_JSON["play_episode"]
     assert "type=episode" in PLAYER_JSON["play_episode"]
     assert "title={showname_url}" in PLAYER_JSON["play_episode"]
-    assert "tmdb_id={tmdb_id}" in PLAYER_JSON["play_episode"]
+    assert "tmdb_id={tmdb}" in PLAYER_JSON["play_episode"]
     roundtripped = json.loads(json.dumps(PLAYER_JSON))
     assert roundtripped["name"] == PLAYER_JSON["name"]
 
 
 def test_play_episode_forwards_tvdb_token():
-    """The episode action requests TMDBHelper's {tvdb} token — in episode
+    """The episode action requests TMDBHelper's {tvdb} token—in episode
     context it resolves to the show's TheTVDB id, letting providers search
     by tvdbid (issue #318)."""
     assert "tvdb={tvdb}" in PLAYER_JSON["play_episode"]
     # Movies have no series tvdb id; the movie action must not carry it.
     assert "tvdb=" not in PLAYER_JSON["play_movie"]
+
+
+def test_bundled_player_matches_generated_definition():
+    bundled = (
+        Path(__file__).resolve().parents[1]
+        / "repo/plugin.video.nzbdav/resources/players/nzbdav.json"
+    )
+    assert json.loads(bundled.read_text(encoding="utf-8")) == PLAYER_JSON
 
 
 def test_player_schema_version_bumped_for_tvdb_token():
@@ -163,7 +172,8 @@ def test_install_player_enables_tmdbhelper_strm_only_for_script_handoff(
 ):
     """TMDBHelper action players should skip the dummy resolver probe.
 
-    The CoreELEC crash reproduces before NZB-DAV starts when TMDBHelper asks
+    The CoreELEC crash reproduces before NeNeTeePee-Stream-Kodi starts when TMDBHelper
+    asks
     Kodi to open plugin://plugin.video.nzbdav/... as media. Script handoff
     avoids that path, but TMDBHelper only executes non-resolvable actions
     directly when only_resolve_strm is true.
@@ -187,11 +197,11 @@ def test_install_player_enables_tmdbhelper_strm_only_for_script_handoff(
 def test_install_player_refuses_to_write_outside_addon_data(mock_vfs, mock_notify):
     """Defensive check: if special:// resolution maps TMDBHelper's player
     directory outside the Kodi profile's addon_data root, the installer
-    must refuse to write and notify the user — no arbitrary-filesystem
+    must refuse to write and notify the user—no arbitrary-filesystem
     write."""
 
     # Force translatePath to return a path that doesn't live under
-    # addon_data. realpath of both is stable since we picked real-ish
+    # addon_data. realpath of both is stable since the test picks real-ish
     # temp-ish paths the test host resolves identically.
     def _translate(path):
         if "profile/addon_data/" in path and path.endswith("addon_data/"):
@@ -243,7 +253,7 @@ def test_install_player_preserves_existing_file_on_matching_schema(
     mock_vfs, mock_notify
 ):
     """If a user has a hand-edited nzbdav.json with the current
-    schema_version, do NOT overwrite — preserves their customizations."""
+    schema_version, do NOT overwrite—preserves their customizations."""
     from resources.lib.player_installer import _PLAYER_SCHEMA_VERSION
 
     mock_vfs.translatePath.side_effect = lambda p: p.replace(
@@ -261,7 +271,7 @@ def test_install_player_preserves_existing_file_on_matching_schema(
     mock_write_file = MagicMock()
 
     # pylint: disable=keyword-arg-before-vararg
-    # `open(path, mode, *)` is the builtin signature we mirror.
+    # `open(path, mode, *)` is the builtin signature this factory mirrors.
     def _file_factory(path, mode="r", *a, **kw):
         return mock_read_file if mode == "r" else mock_write_file
 
@@ -292,7 +302,7 @@ def test_install_player_backs_up_and_overwrites_on_schema_mismatch(
     mock_write_file = MagicMock()
 
     # pylint: disable=keyword-arg-before-vararg
-    # `open(path, mode, *)` is the builtin signature we mirror.
+    # `open(path, mode, *)` is the builtin signature this factory mirrors.
     def _file_factory(path, mode="r", *a, **kw):
         return mock_read_file if mode == "r" else mock_write_file
 
@@ -301,8 +311,8 @@ def test_install_player_backs_up_and_overwrites_on_schema_mismatch(
     install_player()
 
     # copy() was called before the overwrite fired. The backup filename must
-    # not contain ".json" because TMDBHelper scans r".*\.json" with re.match
-    # and will otherwise treat nzbdav.json.bak as an active player.
+    # not contain `.json` because TMDBHelper scans `.*\.json` with re.match
+    # and otherwise treats nzbdav.json.bak as an active player.
     assert mock_vfs.copy.called
     backup_args = mock_vfs.copy.call_args[0]
     assert backup_args[1].endswith("/nzbdav.bak")
@@ -437,3 +447,226 @@ def test_install_player_other_notifies_when_no_other_targets(
     mock_gui.Dialog.return_value.select.assert_not_called()
     mock_vfs.File.assert_not_called()
     mock_notify.assert_called()
+
+
+# --- TMDBHelper forks (a skin's own helper) ---------------------------------
+
+BINGIE_HELPER_ID = "plugin.video.tmdb.bingie.helper"
+
+
+def _profile(tmp_path, monkeypatch, forks_installed=(BINGIE_HELPER_ID,)):
+    """Map Kodi's special:// paths onto a real folder tree under tmp_path."""
+    from resources.lib import player_installer
+
+    home = tmp_path / "home"
+    data = home / "userdata" / "addon_data"
+    data.mkdir(parents=True)
+    for addon_id in forks_installed:
+        addon_dir = home / "addons" / addon_id
+        addon_dir.mkdir(parents=True)
+        (addon_dir / "addon.xml").write_text("<addon/>")
+
+    def _translate(path):
+        return path.replace("special://profile", str(home / "userdata")).replace(
+            "special://home", str(home)
+        )
+
+    def _mkdirs(path):
+        Path(path).mkdir(parents=True, exist_ok=True)
+        return True
+
+    def _copy(source, target):
+        Path(target).write_bytes(Path(source).read_bytes())
+        return True
+
+    class _File:
+        def __init__(self, path, mode="r"):
+            self._handle = open(path, mode, encoding="utf-8")
+
+        def read(self):
+            return self._handle.read()
+
+        def write(self, text):
+            self._handle.write(text)
+            return True
+
+        def close(self):
+            self._handle.close()
+
+    vfs = MagicMock()
+    vfs.translatePath.side_effect = _translate
+    vfs.exists.side_effect = lambda path: Path(path).exists()
+    vfs.mkdirs.side_effect = _mkdirs
+    vfs.copy.side_effect = _copy
+    vfs.File.side_effect = _File
+    monkeypatch.setattr(player_installer, "xbmcvfs", vfs)
+    return data
+
+
+def _helper_addons(monkeypatch, settings):
+    """Give each helper add-on its own settings dict; return the Addon mocks."""
+    from resources.lib import player_installer
+
+    addons = {}
+
+    def _addon(addon_id=None):
+        if addon_id not in settings:
+            raise RuntimeError("Unknown addon id '{}'".format(addon_id))
+        if addon_id not in addons:
+            addon = MagicMock()
+            values = settings[addon_id]
+            addon.getSetting.side_effect = lambda key: values.get(key, "")
+            addon.setSetting.side_effect = values.__setitem__
+            addons[addon_id] = addon
+        return addons[addon_id]
+
+    xbmcaddon = MagicMock()
+    xbmcaddon.Addon.side_effect = _addon
+    monkeypatch.setattr(player_installer, "xbmcaddon", xbmcaddon)
+    return addons
+
+
+@patch("resources.lib.player_installer._notify")
+def test_install_player_also_installs_into_an_installed_fork(
+    mock_notify, tmp_path, monkeypatch
+):
+    """A skin's own helper reads its own players folder, which may not exist
+    yet. The one install button must register the player there too, or a
+    title opened through the fork has no player that passes season/episode."""
+    data = _profile(tmp_path, monkeypatch)
+    settings = {"plugin.video.themoviedb.helper": {}, BINGIE_HELPER_ID: {}}
+    _helper_addons(monkeypatch, settings)
+
+    install_player()
+
+    for addon_id, helper_settings in settings.items():
+        player = json.loads((data / addon_id / "players" / "nzbdav.json").read_text())
+        assert player == PLAYER_JSON
+        assert helper_settings == {
+            "only_resolve_strm": "true",
+            "default_player_movies": "nzbdav.json play_movie",
+            "default_player_episodes": "nzbdav.json play_episode",
+        }
+    labels = [call.args[1] for call in mock_notify.call_args_list]
+    assert any("TMDb Bingie Helper" in label for label in labels)
+
+
+@patch("resources.lib.player_installer._notify")
+def test_install_player_skips_a_fork_that_is_not_installed(
+    mock_notify, tmp_path, monkeypatch
+):
+    data = _profile(tmp_path, monkeypatch, forks_installed=())
+    addons = _helper_addons(monkeypatch, {"plugin.video.themoviedb.helper": {}})
+
+    install_player()
+
+    assert (data / "plugin.video.themoviedb.helper" / "players").is_dir()
+    assert not (data / BINGIE_HELPER_ID).exists()
+    assert list(addons) == ["plugin.video.themoviedb.helper"]
+
+
+@patch("resources.lib.player_installer._notify")
+def test_install_player_keeps_a_default_player_the_user_chose(
+    mock_notify, tmp_path, monkeypatch
+):
+    _profile(tmp_path, monkeypatch)
+    settings = {
+        "plugin.video.themoviedb.helper": {
+            "default_player_movies": "other.json play_movie"
+        },
+        BINGIE_HELPER_ID: {"default_player_episodes": "other.json play_episode"},
+    }
+    _helper_addons(monkeypatch, settings)
+
+    install_player()
+
+    main = settings["plugin.video.themoviedb.helper"]
+    assert main["default_player_movies"] == "other.json play_movie"
+    assert main["default_player_episodes"] == "nzbdav.json play_episode"
+    fork = settings[BINGIE_HELPER_ID]
+    assert fork["default_player_movies"] == "nzbdav.json play_movie"
+    assert fork["default_player_episodes"] == "other.json play_episode"
+
+
+@patch("resources.lib.player_installer._notify")
+def test_install_player_replaces_a_default_set_to_the_generated_player(
+    mock_notify, tmp_path, monkeypatch
+):
+    """A helper's "create player" template makes a player for this add-on
+    that cannot play. A default left pointing at it would send the user to
+    the chooser once that file is removed."""
+    _profile(tmp_path, monkeypatch)
+    settings = {
+        "plugin.video.themoviedb.helper": {},
+        BINGIE_HELPER_ID: {
+            "default_player_movies": "autogen.plugin.video.nzbdav.json play_movie",
+            "default_player_episodes": "autogen.plugin.video.other.json play_episode",
+        },
+    }
+    _helper_addons(monkeypatch, settings)
+
+    install_player()
+
+    fork = settings[BINGIE_HELPER_ID]
+    assert fork["default_player_movies"] == "nzbdav.json play_movie"
+    assert (
+        fork["default_player_episodes"]
+        == "autogen.plugin.video.other.json play_episode"
+    )
+
+
+@patch("resources.lib.player_installer._notify")
+def test_install_player_sets_no_default_when_the_install_fails(
+    mock_notify, tmp_path, monkeypatch
+):
+    from resources.lib import player_installer
+
+    _profile(tmp_path, monkeypatch, forks_installed=())
+    settings = {"plugin.video.themoviedb.helper": {}}
+    _helper_addons(monkeypatch, settings)
+    player_installer.xbmcvfs.mkdirs.side_effect = lambda _path: False
+
+    install_player()
+
+    assert "default_player_movies" not in settings["plugin.video.themoviedb.helper"]
+
+
+def test_fork_player_template_passes_season_and_episode():
+    """The fork formats the player string from a dict that yields "_" for a
+    field it does not know and "None" for a known field with no value. The
+    add-on must still get the requested season and episode, and no fake id."""
+    from collections import defaultdict
+    from urllib.parse import quote
+
+    from resources.lib.router import _clean_params
+    from resources.lib.script_player import parse_script_args
+
+    item = defaultdict(lambda: "_")
+    item.update(
+        showname_url=quote("Six Feet Under"),
+        title_url=quote("The Eye Inside"),
+        showyear=None,
+        season=3,
+        episode=3,
+        imdb="tt0248654",
+        tmdb=1274,
+        tvdb=None,
+        eptmdb=91031,
+        premiered="2003-03-16",
+    )
+    action = PLAYER_JSON["play_episode"].format_map(item)
+    prefix = "executebuiltin://RunScript("
+    assert action.startswith(prefix) and action.endswith(")")
+    args = action[len(prefix) : -1].split(",")
+    assert args[1] == "tmdb_play"
+
+    params = _clean_params(parse_script_args(args[2:]))
+
+    assert params["type"] == "episode"
+    assert params["title"] == "Six Feet Under"
+    assert params["season"] == "3"
+    assert params["episode"] == "3"
+    assert params["imdb"] == "tt0248654"
+    assert params["premiered"] == "2003-03-16"
+    for cleared in ("year", "tvdb", "ep_season", "ep_episode"):
+        assert params[cleared] == ""

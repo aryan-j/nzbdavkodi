@@ -6,8 +6,8 @@
 
 ``route()`` (the entry point the suite patches around) stays in ``router`` and
 calls these. The self-resolving and action route tables reference handlers and
-connection-tests that live in (or are patched via) ``router`` —
-``_handle_play``, ``_test_hydra_connection``, ``_addon_instance``, … — so they
+connection-tests that live in (or are patched via) ``router``—
+``_handle_play``, ``_test_hydra_connection``, ``_addon_instance``, …—so they
 are reached at call time through ``import resources.lib.router as _router``,
 preserving every ``@patch("resources.lib.router.<name>")`` and avoiding a
 top-level import cycle.
@@ -22,12 +22,15 @@ def _parse_route_argv(argv):
     argv length and the handle's numericness are both contractually provided by
     Kodi, but a misconfigured shortcut / external launcher could violate that
     and the unhandled IndexError / ValueError used to escape ``route()`` with no
-    setResolvedUrl, hanging Kodi. Surface both as a logged early-return (``None``)
+    setResolvedUrl, hanging Kodi. Surface both as a logged early return (``None``)
     instead. Closes TODO.md §H.3.
     """
     if len(argv) < 2:
         xbmc.log(
-            "NZB-DAV: route() called with argv shorter than 2: {!r}".format(argv),
+            (
+                "NeNeTeePee-Stream-Kodi: route() called with argv "
+                "shorter than 2: {!r}"
+            ).format(argv),
             xbmc.LOGERROR,
         )
         return None
@@ -36,7 +39,7 @@ def _parse_route_argv(argv):
         handle = int(argv[1])
     except (TypeError, ValueError):
         xbmc.log(
-            "NZB-DAV: route() got non-numeric handle argv[1]={!r}; "
+            "NeNeTeePee-Stream-Kodi: route() got non-numeric handle argv[1]={!r}; "
             "skipping this invocation".format(argv[1]),
             xbmc.LOGERROR,
         )
@@ -46,11 +49,13 @@ def _parse_route_argv(argv):
 
 
 def _redact_route_params(params):
-    """Mask url/api/key-bearing param values before they reach the debug log."""
+    """Mask URL, API, and key-bearing param values before they reach the debug log."""
     redacted = {}
     for key, value in params.items():
         lowered = key.lower()
-        sensitive = "url" in lowered or "api" in lowered or "key" in lowered
+        sensitive = any(
+            word in lowered for word in ("url", "api", "key", "token", "password")
+        )
         redacted[key] = "***" if sensitive else value
     return redacted
 
@@ -91,6 +96,32 @@ def _route_resolve(params):
     )
 
 
+def _route_resolve_v2(params):
+    from resources.lib.playback_backend import get_backend, get_setting
+    from resources.lib.streamnzb_player import play_streamnzb
+
+    # Source manifests identify NZBs, not movies/shows. With StreamNZB selected,
+    # report the missing content identity without fetching an unrelated NZB.
+    if get_backend(get_setting) == "streamnzb":
+        play_streamnzb({}, get_setting)
+        return
+    from resources.lib.resolver import resolve_and_play
+    from resources.lib.source_manifest import load_source_manifest
+
+    manifest = load_source_manifest(params.get("manifest_url", ""))
+    if manifest is None:
+        xbmc.log(
+            (
+                "NeNeTeePee-Stream-Kodi: /resolve-v2 received an "
+                "invalid source manifest"
+            ),
+            xbmc.LOGERROR,
+        )
+        return
+    title, primary_url, source_urls = manifest
+    resolve_and_play(primary_url, title, params={"_source_urls": source_urls})
+
+
 def _route_clear_cache(_params):
     import resources.lib.router as _router
     from resources.lib.cache import clear_cache
@@ -101,25 +132,14 @@ def _route_clear_cache(_params):
     notify(_router._addon_name(), _router._string(30082), 3000)
 
 
-def _route_configure_preferred_groups(_params):
-    import resources.lib.router as _router
-    from resources.lib.filter import DEFAULT_PREFERRED_GROUPS, configure_groups_dialog
-
-    configure_groups_dialog(
-        "filter_release_group",
-        _router._string(30054),
-        DEFAULT_PREFERRED_GROUPS,
-    )
-
-
 def _route_configure_excluded_groups(_params):
     import resources.lib.router as _router
-    from resources.lib.filter import DEFAULT_EXCLUDED_GROUPS, configure_groups_dialog
+    from resources.lib.filter import configure_groups_dialog
 
     configure_groups_dialog(
         "filter_exclude_release_group",
         _router._string(30055),
-        DEFAULT_EXCLUDED_GROUPS,
+        (),  # An empty saved list means no exclusions, including when reopened.
     )
 
 
@@ -151,11 +171,11 @@ def _dispatch_action_route(path, params):
 
     actions = {
         "/resolve": _route_resolve,
+        "/resolve-v2": _route_resolve_v2,
         "/install_player": _route_install_player,
         "/install_player_other": _route_install_player_other,
         "/clear_cache": _route_clear_cache,
         "/settings": lambda _params: _router._addon_instance().openSettings(),
-        "/configure_preferred_groups": _route_configure_preferred_groups,
         "/configure_excluded_groups": _route_configure_excluded_groups,
         "/test_hydra": lambda _params: _router._test_hydra_connection(),
         "/test_prowlarr": lambda _params: _router._test_prowlarr_connection(),

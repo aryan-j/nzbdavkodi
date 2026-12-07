@@ -3,7 +3,7 @@
 # pylint: disable=too-many-arguments,too-many-positional-arguments
 # ^ 9-12-arg test signatures come from stacked @patch decorators; scheduled for
 #   fixture consolidation in the complexity-reduction Phase C1 wave, after
-#   which this module-level disable comes off.
+#   which this module-level suppression comes off.
 
 import itertools
 import threading
@@ -104,6 +104,29 @@ def test_clean_params_converts_tmdbhelper_placeholders():
     assert cleaned["year"] == ""
     assert cleaned["imdb"] == ""
     assert cleaned["season"] == "1", "Non-placeholder values should be preserved"
+
+
+def test_clean_params_clears_the_none_text_a_helper_fork_sends():
+    """A fork on the older TMDBHelper player formats a missing id, year,
+    date or episode title as the text "None". It is no value; a title of
+    "None" is kept, because the title is what gets searched."""
+    params = {
+        "type": "episode",
+        "title": "None",
+        "episode_title": "None",
+        "year": "None",
+        "imdb": "None",
+        "tvdb": "None",
+        "premiered": "None",
+        "season": "3",
+        "episode": "3",
+    }
+    cleaned = _clean_params(params)
+    assert cleaned["title"] == "None"
+    for key in ("episode_title", "year", "imdb", "tvdb", "premiered"):
+        assert cleaned[key] == ""
+    assert cleaned["season"] == "3"
+    assert cleaned["episode"] == "3"
 
 
 # --- URL encoding/decoding round-trip tests ---
@@ -306,6 +329,7 @@ def test_search_all_providers_calls_direct_indexers_when_enabled(mock_addon):
         ),
         indexers=ANY,
         max_results=ANY,
+        outcome=ANY,
     )
 
 
@@ -421,7 +445,7 @@ def test_search_all_providers_uses_default_for_one_snapshot_setting_failure():
     assert len(results) == 1
     provider_settings = hydra_search.call_args.kwargs["settings_getter"]
     assert provider_settings("hydra_url") == "http://hydra:5076"
-    assert provider_settings("prowlarr_host") == ""
+    assert provider_settings("prowlarr_host") == "http://localhost:9696"
 
 
 @patch("xbmcaddon.Addon", side_effect=RuntimeError("no addon context"))
@@ -620,6 +644,30 @@ def test_get_script_setting_reads_translated_profile_settings(tmp_path):
             assert router._get_script_setting("hydra_url", "") == "http://hydra:5076"
 
 
+def test_script_filters_preserve_cleared_remux_tiers_and_other_defaults(tmp_path):
+    from resources.lib.filter import _get_filter_settings
+    from resources.lib.filter_remux import DEFAULT_REMUX_GROUPS
+
+    settings_file = tmp_path / "settings.xml"
+    with patch(
+        "resources.lib.router._script_settings_paths", return_value=[str(settings_file)]
+    ):
+        for cleared in range(3):
+            settings_file.write_text(
+                '<settings><setting id="filter_remux_tier_{}" />'
+                '<setting id="hydra_url" /></settings>'.format(cleared + 1),
+                encoding="utf-8",
+            )
+            expected = [list(groups) for groups in DEFAULT_REMUX_GROUPS]
+            expected[cleared] = []
+            settings = _get_filter_settings(settings_getter=_get_script_setting)
+            assert settings["remux_tiers"] == expected
+            assert (
+                _get_script_setting("hydra_url", "http://default") == "http://default"
+            )
+            assert _get_script_setting("cache_ttl", "60") == "60"
+
+
 # --- _safe_resolve_handle + action route handle-resolution tests ---
 #
 # Action routes (install_player, clear_cache, settings, configure_*,
@@ -671,7 +719,7 @@ def test_route_root_opens_settings_and_resolves_handle(mock_resolved):
 @patch("xbmcplugin.setResolvedUrl")
 @patch("resources.lib.router._handle_play")
 def test_route_play_does_not_call_safe_resolve(mock_play, mock_resolved):
-    """/play handles its own resolution — _safe_resolve_handle must not fire."""
+    """/play handles its own resolution—_safe_resolve_handle must not fire."""
     route(["plugin://plugin.video.nzbdav/play", "1", "?type=movie&title=X"])
     mock_play.assert_called_once()
     mock_resolved.assert_not_called()
@@ -680,10 +728,74 @@ def test_route_play_does_not_call_safe_resolve(mock_play, mock_resolved):
 @patch("xbmcplugin.setResolvedUrl")
 @patch("resources.lib.router._handle_search")
 def test_route_search_does_not_call_safe_resolve(mock_search, mock_resolved):
-    """/search handles its own resolution — _safe_resolve_handle must not fire."""
+    """/search handles its own resolution—_safe_resolve_handle must not fire."""
     route(["plugin://plugin.video.nzbdav/search", "1", "?type=movie&title=X"])
     mock_search.assert_called_once()
     mock_resolved.assert_not_called()
+
+
+@patch("xbmcplugin.setResolvedUrl")
+def test_route_resolve_v2_loads_manifest_and_passes_all_sources(mock_resolved):
+    """The v2 handoff uses the manifest's primary URL and complete source list."""
+    resolve_and_play = MagicMock()
+    load_source_manifest = MagicMock(
+        return_value=(
+            "The Road",
+            "https://hydra/one.nzb",
+            ["https://hydra/one.nzb", "https://hydra/two.nzb"],
+        )
+    )
+    with patch.dict(
+        "sys.modules",
+        {
+            "resources.lib.resolver": MagicMock(resolve_and_play=resolve_and_play),
+            "resources.lib.source_manifest": MagicMock(
+                load_source_manifest=load_source_manifest
+            ),
+        },
+    ):
+        route(
+            [
+                "plugin://plugin.video.nzbdav/resolve-v2",
+                "-1",
+                "?manifest_url=https%3A%2F%2Fbtad%2Fmanifest%2Ftoken",
+            ]
+        )
+
+    load_source_manifest.assert_called_once_with("https://btad/manifest/token")
+    resolve_and_play.assert_called_once_with(
+        "https://hydra/one.nzb",
+        "The Road",
+        params={"_source_urls": ["https://hydra/one.nzb", "https://hydra/two.nzb"]},
+    )
+    mock_resolved.assert_not_called()
+
+
+@patch("xbmcplugin.setResolvedUrl")
+def test_route_resolve_v2_invalid_manifest_resolves_handle_without_playing(
+    mock_resolved,
+):
+    """A bad manifest must end the Kodi action cleanly instead of hanging."""
+    resolve_and_play = MagicMock()
+    with patch.dict(
+        "sys.modules",
+        {
+            "resources.lib.resolver": MagicMock(resolve_and_play=resolve_and_play),
+            "resources.lib.source_manifest": MagicMock(
+                load_source_manifest=MagicMock(return_value=None)
+            ),
+        },
+    ):
+        route(
+            [
+                "plugin://plugin.video.nzbdav/resolve-v2",
+                "12",
+                "?manifest_url=https%3A%2F%2Fbtad%2Fmanifest%2Fmissing",
+            ]
+        )
+
+    resolve_and_play.assert_not_called()
+    assert mock_resolved.call_args[0][:2] == (12, False)
 
 
 @patch("xbmcplugin.setResolvedUrl")
@@ -747,15 +859,13 @@ def test_route_settings_resolves_handle(mock_resolved):
 
 
 @patch("xbmcplugin.setResolvedUrl")
-def test_route_configure_preferred_groups_resolves_handle(mock_resolved):
-    """/configure_preferred_groups must resolve the handle after running."""
-    fake_filter = MagicMock(
-        configure_groups_dialog=MagicMock(),
-        DEFAULT_PREFERRED_GROUPS=[],
-    )
-    with patch.dict("sys.modules", {"resources.lib.filter": fake_filter}):
+def test_removed_preferred_groups_route_opens_settings_and_resolves_handle(
+    mock_resolved,
+):
+    """Old shortcuts use the settings fallback instead of an obsolete editor."""
+    with patch("resources.lib.router._addon_instance") as addon:
         route(["plugin://plugin.video.nzbdav/configure_preferred_groups", "4", ""])
-    fake_filter.configure_groups_dialog.assert_called_once()
+    addon.return_value.openSettings.assert_called_once()
     assert mock_resolved.called
     assert mock_resolved.call_args[0][0] == 4
     assert mock_resolved.call_args[0][1] is False
@@ -774,6 +884,18 @@ def test_route_configure_excluded_groups_resolves_handle(mock_resolved):
     assert mock_resolved.called
     assert mock_resolved.call_args[0][0] == 5
     assert mock_resolved.call_args[0][1] is False
+
+
+def test_cleared_excluded_groups_reopen_with_nothing_checked():
+    from resources.lib.router_dispatch import _route_configure_excluded_groups
+
+    with patch("resources.lib.filter_groups.xbmcaddon.Addon") as addon, patch(
+        "resources.lib.filter_groups.xbmcgui.Dialog"
+    ) as dialog:
+        addon.return_value.getSetting.return_value = ""
+        dialog.return_value.multiselect.return_value = None
+        _route_configure_excluded_groups({})
+    assert dialog.return_value.multiselect.call_args.kwargs["preselect"] == []
 
 
 @patch("xbmcplugin.setResolvedUrl")
@@ -955,7 +1077,7 @@ def test_handle_play_shows_hydra_errors_in_modal_dialog(
     _handle_play(1, {"type": "movie", "title": "The Matrix"})
 
     mock_dialog.return_value.ok.assert_called_once_with(
-        "NZB-DAV", "NZBHydra unavailable"
+        "NeNeTeePee-Stream-Kodi", "NZBHydra unavailable"
     )
     mock_resolved.assert_called_once()
 
@@ -970,7 +1092,7 @@ def test_handle_search_shows_hydra_errors_in_modal_dialog(
     _handle_search(1, {"type": "movie", "title": "The Matrix"})
 
     mock_dialog.return_value.ok.assert_called_once_with(
-        "NZB-DAV", "NZBHydra unavailable"
+        "NeNeTeePee-Stream-Kodi", "NZBHydra unavailable"
     )
     mock_end.assert_called_once_with(1, succeeded=False)
 
@@ -982,7 +1104,7 @@ def test_handle_search_shows_hydra_errors_in_modal_dialog(
 @patch("xbmcgui.ListItem")
 def test_safe_resolve_handle_resolves_zero_handle(mock_listitem, mock_resolved):
     """Handle 0 is a valid Kodi handle (first plugin invocation in a
-    session) — must resolve, not be skipped like -1."""
+    session)—must resolve, not be skipped like -1."""
     mock_listitem.return_value = "fake_listitem"
     _safe_resolve_handle(0)
     mock_resolved.assert_called_once_with(0, False, "fake_listitem")
@@ -1021,7 +1143,7 @@ def _stub_setting(value):
 
     Used inside ``@patch("xbmcaddon.Addon")`` blocks to give the addon a
     predictable getSetting payload without mutating the global xbmcaddon
-    MagicMock (which would leak into later tests — notably
+    MagicMock (which would leak into later tests—notably
     ``test_stream_proxy`` reads many settings with different expected
     shapes and can't tolerate a one-size-fits-all override)."""
     return lambda *args, **kwargs: value
@@ -1746,7 +1868,7 @@ def test_script_play_picker_total_includes_synthetic_pack_row():
     ), patch("resources.lib.router._get_script_setting", return_value="false"), patch(
         "resources.lib.router_scriptplay._script_play_tag_available"
     ):
-        filtered, total_count, _completed = _script_play_filter_autoselect_tag(
+        prepared = _script_play_filter_autoselect_tag(
             MagicMock(),
             {},
             providers,
@@ -1755,7 +1877,9 @@ def test_script_play_picker_total_includes_synthetic_pack_row():
             pack_result=_local_pack_row(),
         )
 
+    filtered, all_rows, total_count, _completed = prepared
     assert len(filtered) == 4
+    assert len(all_rows) == 4
     assert total_count == 4
 
 
@@ -1772,7 +1896,6 @@ def test_handle_play_pack_keeps_unfiltered_providers_separately_selectable():
     ) as dialog, patch(
         "xbmcaddon.Addon"
     ) as addon:
-        prompt.return_value.yesno.return_value = True
         addon.return_value.getSetting.return_value = "false"
         _handle_play_filter_and_select(
             7,
@@ -1783,10 +1906,17 @@ def test_handle_play_pack_keeps_unfiltered_providers_separately_selectable():
             pack_result=_local_pack_row(),
         )
 
+    # Every provider was filtered out: the filtered picker view holds only the
+    # local pack row, while the unfiltered providers stay reachable via the
+    # show-all toggle (the all_results kwarg). The old "show unfiltered?" yes/no
+    # prompt is gone -- the picker opens directly in show-all mode instead.
     displayed = dialog.call_args.args[0]
     assert displayed[0]["_season_pack"]["job_id"] == "41"
-    assert displayed[1:] == providers
-    prompt.return_value.yesno.assert_called_once()
+    assert displayed[1:] == []
+    all_rows = dialog.call_args.kwargs["all_results"]
+    assert all_rows[0]["_season_pack"]["job_id"] == "41"
+    assert all_rows[1:] == providers
+    prompt.assert_not_called()
 
 
 def test_handle_search_pack_keeps_unfiltered_providers_separately_selectable():
@@ -1804,7 +1934,6 @@ def test_handle_search_pack_keeps_unfiltered_providers_separately_selectable():
     ) as addon, patch(
         "xbmcplugin.endOfDirectory"
     ):
-        prompt.return_value.yesno.return_value = True
         addon.return_value.getSetting.return_value = "false"
         _handle_search_filter_and_select(
             7,
@@ -1816,10 +1945,17 @@ def test_handle_search_pack_keeps_unfiltered_providers_separately_selectable():
             pack_result=_local_pack_row(),
         )
 
+    # Every provider was filtered out: the filtered picker view holds only the
+    # local pack row, while the unfiltered providers stay reachable via the
+    # show-all toggle (the all_results kwarg). The old "show unfiltered?" yes/no
+    # prompt is gone -- the picker opens directly in show-all mode instead.
     displayed = dialog.call_args.args[0]
     assert displayed[0]["_season_pack"]["job_id"] == "41"
-    assert displayed[1:] == providers
-    prompt.return_value.yesno.assert_called_once()
+    assert displayed[1:] == []
+    all_rows = dialog.call_args.kwargs["all_results"]
+    assert all_rows[0]["_season_pack"]["job_id"] == "41"
+    assert all_rows[1:] == providers
+    prompt.assert_not_called()
 
 
 def test_script_play_pack_keeps_unfiltered_providers_separately_selectable():
@@ -1828,13 +1964,10 @@ def test_script_play_pack_keeps_unfiltered_providers_separately_selectable():
     providers = _three_provider_rows()
     with patch(
         "resources.lib.filter.filter_results", return_value=([], providers)
-    ), patch("resources.lib.router_scriptplay.xbmcgui.Dialog") as prompt, patch(
-        "resources.lib.router._get_script_setting", return_value="false"
-    ), patch(
+    ), patch("resources.lib.router._get_script_setting", return_value="false"), patch(
         "resources.lib.router_scriptplay._script_play_tag_available"
     ):
-        prompt.return_value.yesno.return_value = True
-        filtered, total_count, _completed = _script_play_filter_autoselect_tag(
+        prepared = _script_play_filter_autoselect_tag(
             MagicMock(),
             {},
             providers,
@@ -1843,10 +1976,16 @@ def test_script_play_pack_keeps_unfiltered_providers_separately_selectable():
             pack_result=_local_pack_row(),
         )
 
+    # Every provider was filtered out: the filtered picker view holds only the
+    # local pack row, while the unfiltered providers stay reachable via the
+    # show-all toggle (the all_rows superset). The old "show unfiltered?" yes/no
+    # prompt is gone -- the picker opens directly in show-all mode instead.
+    filtered, all_rows, total_count, _completed = prepared
     assert filtered[0]["_season_pack"]["job_id"] == "41"
-    assert filtered[1:] == providers
+    assert filtered[1:] == []
+    assert all_rows[0]["_season_pack"]["job_id"] == "41"
+    assert all_rows[1:] == providers
     assert total_count == 4
-    prompt.return_value.yesno.assert_called_once()
 
 
 @patch("xbmcaddon.Addon")
@@ -2165,7 +2304,7 @@ def test_handle_play_resolves_handle_when_user_cancels_picker(
     """User cancels the results picker dialog → return selected=None.
     _handle_play must call setResolvedUrl(False) so Kodi unblocks."""
     _install_progress_dialog_that_wont_cancel()
-    # auto_select_best must be falsy so we land in the picker branch.
+    # auto_select_best must be falsy so the flow lands in the picker branch.
     mock_addon.return_value.getSetting.side_effect = _stub_setting("false")
 
     mock_listitem.return_value = "li"
@@ -2202,7 +2341,7 @@ def test_handle_play_does_not_open_modal_progress_before_picker(
     """TMDBHelper /play should go straight to the picker without DialogProgress.
 
     On CoreELEC/Arctic Fuse, the modal progress dialog can native-crash Kodi
-    while the label still reads "Searching NZBHydra", even though Hydra has
+    while the label still reads "Searching NZBHydra," even though Hydra has
     already returned.
     """
     mock_addon.return_value.getSetting.side_effect = _stub_setting("false")
@@ -2476,7 +2615,7 @@ def test_handle_search_notifies_and_ends_directory_when_no_results(
     mock_cache, mock_search, mock_notify, mock_end
 ):
     """_handle_search with empty results must both notify AND close the
-    directory listing via endOfDirectory — leaving it open hangs Kodi's
+    directory listing via endOfDirectory—leaving it open hangs Kodi's
     spinner indefinitely."""
     _install_progress_dialog_that_wont_cancel()
 
@@ -2509,20 +2648,33 @@ def test_handle_search_auto_select_passes_clean_params_to_resolver(
     mock_search.return_value = ([chosen], None)
     mock_filter.return_value = ([chosen], [chosen])
 
-    _handle_search(
-        7,
-        {
-            "type": "movie",
-            "title": "The Matrix",
-            "year": "_",
-            "tmdb_id": "603",
-        },
-    )
+    # The filter is mocked, so keep the rows as bare as it would leave them:
+    # the parse before caching and the movie-row check upstream attach parsed
+    # metadata, and this test is about the params handed to the resolver.
+    with patch("resources.lib.filter.attach_metadata"), patch(
+        "resources.lib.router._requested_movie_rows",
+        side_effect=lambda results, *_args, **_kwargs: results,
+    ):
+        _handle_search(
+            7,
+            {
+                "type": "movie",
+                "title": "The Matrix",
+                "year": "_",
+                "tmdb_id": "603",
+            },
+        )
 
     mock_resolve_and_play.assert_called_once()
     args, kwargs = mock_resolve_and_play.call_args
     assert args == (chosen["link"], chosen["title"])
     resolver_params = dict(kwargs["params"])
+    metadata = resolver_params.pop("_playback_metadata")
+    assert metadata == {
+        "mediatype": "movie",
+        "title": "The Matrix",
+        "tmdb_id": "603",
+    }
     loader = resolver_params.pop("_fallback_candidate_loader")
     assert loader is None
     assert resolver_params == {
@@ -2633,7 +2785,7 @@ def test_handle_script_play_threads_resolved_episode_context(mock_prepare, mock_
     from resources.lib.router import _handle_script_play
 
     chosen = {"title": "Spider-Noir.S01.2160p", "link": "http://i/pack.nzb"}
-    mock_prepare.return_value = ([chosen], 1, {})
+    mock_prepare.return_value = ([chosen], [chosen], 1, {})
 
     _handle_script_play(
         {
@@ -2702,20 +2854,31 @@ def test_handle_search_picker_passes_clean_params_to_resolver(
     mock_filter.return_value = ([chosen], [chosen])
     mock_dialog.return_value = chosen
 
-    _handle_search(
-        8,
-        {
-            "type": "movie",
-            "title": "The Matrix",
-            "year": "_",
-            "tmdb_id": "603",
-        },
-    )
+    # As above: the filter is mocked, so the rows stay bare.
+    with patch("resources.lib.filter.attach_metadata"), patch(
+        "resources.lib.router._requested_movie_rows",
+        side_effect=lambda results, *_args, **_kwargs: results,
+    ):
+        _handle_search(
+            8,
+            {
+                "type": "movie",
+                "title": "The Matrix",
+                "year": "_",
+                "tmdb_id": "603",
+            },
+        )
 
     mock_resolve_and_play.assert_called_once()
     args, kwargs = mock_resolve_and_play.call_args
     assert args == (chosen["link"], chosen["title"])
     resolver_params = dict(kwargs["params"])
+    metadata = resolver_params.pop("_playback_metadata")
+    assert metadata == {
+        "mediatype": "movie",
+        "title": "The Matrix",
+        "tmdb_id": "603",
+    }
     loader = resolver_params.pop("_fallback_candidate_loader")
     assert loader is None
     assert resolver_params == {
@@ -2796,39 +2959,41 @@ def test_handle_script_play_uses_picker_without_plugin_handle_resolution(
     }
     # The non-modal loading dialog reads localized text via i18n, which may
     # construct xbmcaddon.Addon. Addon is patched to raise here, i18n falls
-    # back, and the RunScript flow still completes (asserted above) — so we no
-    # longer assert Addon is untouched, only that no plugin handle is resolved.
+    # back, and the RunScript flow still completes (asserted earlier), so the test no
+    # longer asserts Addon is untouched, only that no plugin handle is resolved.
     mock_end.assert_not_called()
     mock_set_resolved.assert_not_called()
 
 
 @patch("xbmcaddon.Addon")
 @patch("xbmcgui.DialogProgress")
-@patch("xbmcgui.DialogProgressBG")
+@patch("resources.lib.search_dialog.SearchWindow")
 @patch("resources.lib.resolver.resolve_and_play")
 @patch("resources.lib.results_dialog.show_results_dialog")
 @patch("resources.lib.filter.filter_results")
 @patch("resources.lib.router._search_all_providers")
 @patch("resources.lib.router._tag_available")
 @patch("resources.lib.cache.get_cached", return_value=None)
-def test_handle_script_play_shows_background_loading_dialog_before_picker(
+def test_handle_script_play_shows_search_progress_window_before_picker(
     mock_cache,
     mock_tag,
     mock_search,
     mock_filter,
     mock_show,
     mock_resolve_and_play,
-    mock_progress_bg,
+    mock_window,
     mock_modal_progress,
     mock_addon,
 ):
-    """The search->picker wait must show a NON-modal background progress
-    dialog (so the multi-second indexer search + filter doesn't look like a
-    freeze), closed before the picker opens.
+    """The search->picker wait shows the search progress window (so the
+    multi-second indexer search + filter doesn't look like a freeze), closed
+    before the picker opens.
 
-    It must NOT use the modal xbmcgui.DialogProgress: that native-crashes Kodi
-    on CoreELEC/Arctic Fuse mid-search (the same reason _handle_play avoids it,
+    The window is shown, never run modally, and the modal
+    xbmcgui.DialogProgress is not used: that native-crashes Kodi on
+    CoreELEC/Arctic Fuse mid-search (the same reason _handle_play avoids it,
     see test_handle_play_does_not_open_modal_progress_before_picker)."""
+    from resources.lib import search_progress
     from resources.lib.router import _handle_script_play
 
     chosen = {"title": "The.Matrix.1999.mkv", "link": "http://hydra/nzb/x"}
@@ -2836,8 +3001,8 @@ def test_handle_script_play_shows_background_loading_dialog_before_picker(
     mock_filter.return_value = ([chosen], [chosen])
 
     order = []
-    bg_instance = mock_progress_bg.return_value
-    bg_instance.close.side_effect = lambda *a, **k: order.append("bg_close")
+    window = mock_window.return_value
+    window.close.side_effect = lambda *a, **k: order.append("window_close")
 
     def _show(*_a, **_k):
         order.append("picker")
@@ -2847,15 +3012,225 @@ def test_handle_script_play_shows_background_loading_dialog_before_picker(
 
     _handle_script_play({"type": "movie", "title": "The Matrix", "year": "1999"})
 
-    # A background (non-modal) loading dialog is created and closed.
-    mock_progress_bg.assert_called_once()
-    bg_instance.create.assert_called_once()
-    bg_instance.close.assert_called_once()
+    # The window is opened (shown, not doModal) and closed once.
+    mock_window.assert_called_once()
+    window.open.assert_called_once()
+    window.doModal.assert_not_called()
+    window.close.assert_called_once()
     # The modal progress dialog must never be used here (crash-safety).
     mock_modal_progress.assert_not_called()
-    # And the loading dialog must be gone BEFORE the picker opens.
-    assert order == ["bg_close", "picker"]
+    # And the window must be gone BEFORE the picker opens.
+    assert order == ["window_close", "picker"]
+    assert search_progress.active() is None
     mock_resolve_and_play.assert_called_once()
+
+
+@patch("xbmcaddon.Addon")
+@patch("xbmcgui.DialogProgressBG")
+@patch("resources.lib.search_dialog.SearchWindow")
+@patch("resources.lib.resolver.resolve_and_play")
+@patch("resources.lib.results_dialog.show_results_dialog")
+@patch("resources.lib.filter.filter_results")
+@patch("resources.lib.router._search_all_providers")
+@patch("resources.lib.router._tag_available")
+@patch("resources.lib.cache.get_cached", return_value=None)
+def test_handle_script_play_uses_the_corner_indicator_when_the_window_is_off(
+    mock_cache,
+    mock_tag,
+    mock_search,
+    mock_filter,
+    mock_show,
+    mock_resolve_and_play,
+    mock_window,
+    mock_progress_bg,
+    mock_addon,
+):
+    """With the window turned off, Kodi's non-modal corner indicator shows
+    the stage in hand instead, and is closed before the picker opens."""
+    from resources.lib.router import _handle_script_play
+
+    chosen = {"title": "The.Matrix.1999.mkv", "link": "http://hydra/nzb/x"}
+    mock_search.return_value = ([chosen], None)
+    mock_filter.return_value = ([chosen], [chosen])
+    order = []
+    corner = mock_progress_bg.return_value
+    corner.close.side_effect = lambda *a, **k: order.append("corner_close")
+    mock_show.side_effect = lambda *_a, **_k: order.append("picker") or chosen
+
+    settings = {"search_progress_window": "false"}
+    with patch(
+        "resources.lib.router._get_script_setting",
+        side_effect=lambda key, default="": settings.get(key, default),
+    ):
+        _handle_script_play({"type": "movie", "title": "The Matrix", "year": "1999"})
+
+    mock_window.assert_not_called()
+    corner.create.assert_called_once()
+    assert order == ["corner_close", "picker"]
+
+
+@patch("xbmcaddon.Addon")
+@patch("resources.lib.search_dialog.SearchWindow")
+@patch("resources.lib.resolver.resolve_and_play")
+@patch("resources.lib.results_dialog.show_results_dialog")
+@patch("resources.lib.filter.filter_results")
+@patch("resources.lib.router._search_all_providers")
+@patch("resources.lib.router._tag_available")
+@patch("resources.lib.cache.get_cached", return_value=None)
+def test_handle_script_play_stops_quietly_after_a_cancel_in_the_window(
+    mock_cache,
+    mock_tag,
+    mock_search,
+    mock_filter,
+    mock_show,
+    mock_resolve_and_play,
+    mock_window,
+    mock_addon,
+):
+    """Cancel in the progress window stops the play at the next step: no
+    picker, no download, no error dialog."""
+    from resources.lib import search_progress
+    from resources.lib.router import _handle_script_play
+
+    chosen = {"title": "The.Matrix.1999.mkv", "link": "http://hydra/nzb/x"}
+
+    def _search(*_a, **_k):
+        search_progress.active().cancel()
+        return [chosen], None
+
+    mock_search.side_effect = _search
+    mock_filter.return_value = ([chosen], [chosen])
+
+    _handle_script_play({"type": "movie", "title": "The Matrix", "year": "1999"})
+
+    mock_filter.assert_not_called()
+    mock_show.assert_not_called()
+    mock_resolve_and_play.assert_not_called()
+    mock_window.return_value.close.assert_called_once()
+    assert search_progress.active() is None
+
+
+@patch("xbmcaddon.Addon")
+@patch("resources.lib.search_dialog.SearchWindow")
+@patch("resources.lib.router._show_error_dialog")
+@patch("resources.lib.router._search_all_providers")
+@patch("resources.lib.cache.get_cached", return_value=None)
+def test_handle_script_play_shows_no_error_after_a_cancel(
+    mock_cache, mock_search, mock_error, mock_window, mock_addon
+):
+    """A search the viewer cancelled shows no error dialog or toast when it
+    finally fails or comes back empty."""
+    from resources.lib import search_progress
+    from resources.lib.router import _handle_script_play
+
+    for answer in (([], "NZBHydra unavailable: refused"), ([], None)):
+
+        def _search(*_a, _answer=answer, **_k):
+            search_progress.active().cancel()
+            return _answer
+
+        mock_search.side_effect = _search
+        with patch("resources.lib.http_util.notify") as notify:
+            _handle_script_play(
+                {"type": "movie", "title": "The Matrix", "year": "1999"}
+            )
+        notify.assert_not_called()
+    mock_error.assert_not_called()
+
+
+@patch("xbmcaddon.Addon")
+@patch("resources.lib.search_dialog.SearchWindow")
+@patch("resources.lib.resolver.resolve_and_play")
+@patch("resources.lib.results_dialog.show_results_dialog")
+@patch("resources.lib.filter.filter_results")
+@patch("resources.lib.router._search_all_providers")
+@patch("resources.lib.router._tag_available")
+@patch("resources.lib.cache.get_cached", return_value=None)
+def test_handle_script_play_honours_a_cancel_seen_only_when_the_window_closes(
+    mock_cache,
+    mock_tag,
+    mock_search,
+    mock_filter,
+    mock_show,
+    mock_resolve_and_play,
+    mock_window,
+    mock_addon,
+):
+    """Cancel pressed after the drawing thread's last look: closing the
+    window reads it, and neither the picker nor auto-select goes ahead."""
+    from resources.lib import search_progress
+    from resources.lib.router import _handle_script_play
+
+    chosen = {"title": "The.Matrix.1999.mkv", "link": "http://hydra/nzb/x"}
+    mock_search.return_value = ([chosen], None)
+    mock_filter.return_value = ([chosen], [chosen])
+    window = mock_window.return_value
+    window.cancel_requested.side_effect = lambda: bool(
+        mock_filter.call_count
+    )  # pressed once filtering has started
+
+    for auto in ("false", "true"):
+        settings = {"auto_select_best": auto}
+        with patch(
+            "resources.lib.router._get_script_setting",
+            side_effect=lambda key, default="", _s=settings: _s.get(key, default),
+        ), patch.object(search_progress, "cancelled", return_value=False):
+            _handle_script_play(
+                {"type": "movie", "title": "The Matrix", "year": "1999"}
+            )
+
+    mock_show.assert_not_called()
+    mock_resolve_and_play.assert_not_called()
+
+
+@patch("xbmcaddon.Addon")
+@patch("resources.lib.search_dialog.SearchWindow")
+@patch("resources.lib.router._search_all_providers", return_value=([], None))
+@patch("resources.lib.cache.get_cached", return_value=None)
+def test_handle_script_play_reads_episode_labels_before_the_window_opens(
+    mock_cache, mock_search, mock_window, mock_addon
+):
+    """The focused-ListItem fallback reads InfoLabels such as
+    Container(50).ListItem, which would resolve against the window's own
+    list while it is up: it runs before the window opens."""
+    from resources.lib.router import _handle_script_play
+
+    order = []
+    mock_window.side_effect = lambda *a, **k: order.append("window") or MagicMock()
+    with patch(
+        "resources.lib.router._script_play_resolve_episode_args",
+        side_effect=lambda params, st, title, season, episode, imdb: order.append(
+            "labels"
+        )
+        or (title, "1", "2"),
+    ):
+        _handle_script_play({"type": "episode", "title": "From"})
+
+    assert order == ["labels", "window"]
+
+
+@patch("xbmcaddon.Addon")
+@patch("resources.lib.search_dialog.SearchWindow")
+@patch("resources.lib.router._show_error_dialog")
+@patch("resources.lib.router._search_all_providers")
+@patch("resources.lib.cache.get_cached", return_value=None)
+def test_handle_script_play_closes_the_window_before_a_search_error_dialog(
+    mock_cache, mock_search, mock_error, mock_window, mock_addon
+):
+    """A provider error dialog needs the screen: the progress window closes
+    first, then the error shows."""
+    from resources.lib.router import _handle_script_play
+
+    order = []
+    mock_window.return_value.close.side_effect = lambda *a, **k: order.append(
+        "window_close"
+    )
+    mock_error.side_effect = lambda *_a: order.append("error")
+    mock_search.return_value = ([], "NZBHydra unavailable: refused")
+
+    _handle_script_play({"type": "movie", "title": "The Matrix", "year": "1999"})
+
+    assert order == ["window_close", "error"]
 
 
 @patch("xbmcaddon.Addon")
@@ -2950,7 +3325,7 @@ def test_handle_script_play_listitem_labels_are_atomic_per_source(
 ):
     """Each InfoLabel root is an atomic (show, season, episode) candidate. A
     stale show title in the bare ListItem root (with no numbers) must not be
-    paired with the real numbers from the Container root — otherwise the
+    paired with the real numbers from the Container root—otherwise the
     same-show guard rejects the recovered episode and the search broadens."""
     from resources.lib.router import _handle_script_play
 
@@ -3046,6 +3421,314 @@ def test_handle_script_play_ignores_listitem_episode_for_different_show(
     query = mock_search.call_args.args[0]
     assert query.season == ""
     assert query.episode == ""
+
+
+@patch("xbmcaddon.Addon")
+@patch("xbmc.getInfoLabel")
+@patch(
+    "resources.lib.router_lastepisode.recall_next_episode",
+    return_value=("3", "6"),
+)
+@patch("resources.lib.router._lookup_episode_info", return_value={"title": "From"})
+@patch("resources.lib.results_dialog.show_results_dialog", return_value=None)
+@patch("resources.lib.filter.filter_results", return_value=([], []))
+@patch("resources.lib.router._search_all_providers", return_value=([], None))
+@patch("resources.lib.router._tag_available")
+def test_handle_script_play_prefers_last_played_next_episode_over_listitem(
+    mock_tag,
+    mock_search,
+    mock_filter,
+    mock_show,
+    mock_lookup,
+    mock_recall,
+    mock_infolabel,
+    mock_addon,
+):
+    """A blank-season/episode Next-Up play should trust "last picked + 1" for
+    this show over the focused-ListItem guess, which can be stale (e.g. Kodi
+    UI focus resetting to the top of the season folder after an episode
+    ends, which would otherwise misread as episode 1)."""
+    from resources.lib.router import _handle_script_play
+
+    # A conflicting/stale focused item (season 1 episode 1) that must be
+    # ignored in favor of the last-played+1 recall (season 3 episode 6).
+    info = {
+        "ListItem.TVShowTitle": "From",
+        "ListItem.Season": "1",
+        "ListItem.Episode": "1",
+    }
+    mock_infolabel.side_effect = lambda label: info.get(label, "")
+
+    _handle_script_play({"type": "episode", "imdb": "tt9813792", "tmdb_id": "124364"})
+
+    mock_search.assert_called_once()
+    query = mock_search.call_args.args[0]
+    assert query.season == "3"
+    assert query.episode == "6"
+
+
+@patch("xbmcaddon.Addon")
+@patch("xbmc.getInfoLabel")
+@patch(
+    "resources.lib.router_lastepisode.recall_next_episode",
+    return_value=("", ""),
+)
+@patch("resources.lib.router._lookup_episode_info", return_value={"title": "From"})
+@patch("resources.lib.results_dialog.show_results_dialog", return_value=None)
+@patch("resources.lib.filter.filter_results", return_value=([], []))
+@patch("resources.lib.router._search_all_providers", return_value=([], None))
+@patch("resources.lib.router._tag_available")
+def test_handle_script_play_falls_back_to_listitem_with_no_last_played_memory(
+    mock_tag,
+    mock_search,
+    mock_filter,
+    mock_show,
+    mock_lookup,
+    mock_recall,
+    mock_infolabel,
+    mock_addon,
+):
+    """With no last-played memory yet for this show, the existing
+    focused-ListItem recovery still applies unchanged."""
+    from resources.lib.router import _handle_script_play
+
+    info = {
+        "ListItem.TVShowTitle": "From",
+        "ListItem.Season": "3",
+        "ListItem.Episode": "5",
+    }
+    mock_infolabel.side_effect = lambda label: info.get(label, "")
+
+    _handle_script_play({"type": "episode", "imdb": "tt9813792", "tmdb_id": "124364"})
+
+    mock_search.assert_called_once()
+    query = mock_search.call_args.args[0]
+    assert query.season == "3"
+    assert query.episode == "5"
+
+
+class _ScriptPlayFakeWindow:
+    """Shared dict-backed ``xbmcgui.Window(10000)`` stand-in for this test."""
+
+    _store = {}
+
+    def getProperty(self, key):
+        return self._store.get(key, "")
+
+    def setProperty(self, key, value):
+        self._store[key] = value
+
+    def clearProperty(self, key):
+        self._store.pop(key, None)
+
+
+@patch("resources.lib.resolver.resolve_and_play")
+@patch("xbmcaddon.Addon")
+@patch("xbmc.getInfoLabel")
+@patch("resources.lib.router._lookup_episode_info", return_value={"title": "From"})
+@patch("resources.lib.results_dialog.show_results_dialog", return_value=None)
+@patch("resources.lib.filter.filter_results", return_value=([], []))
+@patch("resources.lib.router._search_all_providers", return_value=([], None))
+@patch("resources.lib.router._tag_available")
+def test_handle_script_play_remembers_pick_and_targets_next_episode_later(
+    mock_tag,
+    mock_search,
+    mock_filter,
+    mock_show,
+    mock_lookup,
+    mock_infolabel,
+    mock_addon,
+    mock_resolve_and_play,
+):
+    """End-to-end: picking S1E8 for a show, then a later blank-season/episode
+    Next-Up play for the same show, should target S1E9 -- reproduces the
+    reported "picker reopens targeting the season premiere" bug and confirms
+    the fix. No focused ListItem is available (all InfoLabels blank), so the
+    old fallback alone would have broadened the search to the whole show."""
+    from resources.lib.playback_context import metadata_from_params
+    from resources.lib.router import _handle_script_play
+    from resources.lib.router_lastepisode import mark_last_episode_started
+    from resources.lib.router_scriptplay import _script_play_resolve_selected
+
+    mock_infolabel.return_value = ""
+    _ScriptPlayFakeWindow._store = {}
+
+    with patch(
+        "resources.lib.router_lastepisode.xbmcgui.Window",
+        return_value=_ScriptPlayFakeWindow(),
+    ):
+        # Simulate the user picking a S1E8 release from the picker.
+        picked_params = {
+            "type": "episode",
+            "imdb": "tt9813792",
+            "tmdb_id": "124364",
+            "title": "From",
+            "season": "1",
+            "episode": "8",
+        }
+        selection = {"title": "From.S01E08.1080p", "link": "http://indexer/ep8.nzb"}
+        _script_play_resolve_selected(picked_params, selection, [selection], None)
+        mock_resolve_and_play.assert_called_once()
+        mark_last_episode_started(metadata_from_params(picked_params))
+
+        # A later Next-Up play for the same show arrives with blank
+        # season/episode -- this used to fall through to the stale focused
+        # ListItem (blank here) and broaden the search to the whole show.
+        _handle_script_play(
+            {"type": "episode", "imdb": "tt9813792", "tmdb_id": "124364"}
+        )
+
+    mock_search.assert_called_once()
+    query = mock_search.call_args.args[0]
+    assert (query.season, query.episode) == ("1", "9")
+
+
+@patch("resources.lib.router._get_script_setting", return_value="true")
+@patch("resources.lib.resolver.resolve_and_play")
+@patch("xbmcaddon.Addon")
+@patch("xbmc.getInfoLabel")
+@patch(
+    "resources.lib.router._lookup_episode_info",
+    return_value={"title": "Rick and Morty"},
+)
+@patch("resources.lib.results_dialog.show_results_dialog", return_value=None)
+@patch("resources.lib.filter.filter_results", return_value=([], []))
+@patch("resources.lib.router._search_all_providers", return_value=([], None))
+@patch("resources.lib.router._tag_available")
+def test_handle_script_play_retargets_a_stale_season_premiere_after_an_episode_ends(
+    mock_tag,
+    mock_search,
+    mock_filter,
+    mock_show,
+    mock_lookup,
+    mock_infolabel,
+    mock_addon,
+    mock_resolve_and_play,
+    mock_setting,
+):
+    """The reported failure, end to end: after S09E07 plays through, a play
+    auto-fires for S09E01 with season/episode *explicitly* populated -- so the
+    blank-season/episode recovery never engages -- and the picker opens on the
+    season premiere. Note the incoming tmdb_id is the episode's, not the
+    show's, which is why show identity has to key off tvdb/imdb."""
+    from resources.lib.playback_context import metadata_from_params
+    from resources.lib.router import _handle_script_play
+    from resources.lib.router_lastepisode import mark_last_episode_completed
+    from resources.lib.router_scriptplay import _script_play_resolve_selected
+
+    mock_infolabel.return_value = ""
+    _ScriptPlayFakeWindow._store = {}
+
+    with patch(
+        "resources.lib.router_lastepisode.xbmcgui.Window",
+        return_value=_ScriptPlayFakeWindow(),
+    ):
+        picked_params = {
+            "type": "episode",
+            "imdb": "tt2861424",
+            "tvdb": "275274",
+            "tmdb_id": "11759797",  # S09E07's TMDB id, not the show's
+            "title": "Rick and Morty",
+            "season": "9",
+            "episode": "7",
+        }
+        selection = {"title": "Rick.and.Morty.S09E07.1080p", "link": "http://ix/7.nzb"}
+        _script_play_resolve_selected(picked_params, selection, [selection], None)
+        mock_resolve_and_play.assert_called_once()
+
+        # S09E07 plays through to its natural end.
+        mark_last_episode_completed(metadata_from_params(picked_params))
+
+        # The misfire: an explicit S09E01 play for the same show.
+        _handle_script_play(
+            {
+                "type": "episode",
+                "imdb": "tt2861424",
+                "tvdb": "275274",
+                "tmdb_id": "11759791",  # S09E01's TMDB id
+                "title": "Rick and Morty",
+                "season": "9",
+                "episode": "1",
+            }
+        )
+
+    mock_search.assert_called_once()
+    query = mock_search.call_args.args[0]
+    assert (query.season, query.episode) == ("9", "8")
+
+
+@patch("resources.lib.router._get_script_setting", return_value="false")
+@patch("resources.lib.resolver.resolve_and_play")
+@patch("xbmcaddon.Addon")
+@patch("xbmc.getInfoLabel")
+@patch(
+    "resources.lib.router._lookup_episode_info",
+    return_value={"title": "Rick and Morty"},
+)
+@patch("resources.lib.results_dialog.show_results_dialog", return_value=None)
+@patch("resources.lib.filter.filter_results", return_value=([], []))
+@patch("resources.lib.router._search_all_providers", return_value=([], None))
+@patch("resources.lib.router._tag_available")
+def test_stale_season_premiere_guard_can_be_switched_off(
+    mock_tag,
+    mock_search,
+    mock_filter,
+    mock_show,
+    mock_lookup,
+    mock_infolabel,
+    mock_addon,
+    mock_resolve_and_play,
+    mock_setting,
+):
+    """With the setting off, an explicit premiere play is taken at face value."""
+    from resources.lib.playback_context import metadata_from_params
+    from resources.lib.router import _handle_script_play
+    from resources.lib.router_lastepisode import mark_last_episode_completed
+    from resources.lib.router_scriptplay import _script_play_resolve_selected
+
+    mock_infolabel.return_value = ""
+    _ScriptPlayFakeWindow._store = {}
+
+    with patch(
+        "resources.lib.router_lastepisode.xbmcgui.Window",
+        return_value=_ScriptPlayFakeWindow(),
+    ):
+        _script_play_resolve_selected(
+            {
+                "type": "episode",
+                "tvdb": "275274",
+                "title": "Rick and Morty",
+                "season": "9",
+                "episode": "7",
+            },
+            {"title": "Rick.and.Morty.S09E07.1080p", "link": "http://ix/7.nzb"},
+            [{"title": "Rick.and.Morty.S09E07.1080p", "link": "http://ix/7.nzb"}],
+            None,
+        )
+        mark_last_episode_completed(
+            metadata_from_params(
+                {
+                    "type": "episode",
+                    "tvdb": "275274",
+                    "title": "Rick and Morty",
+                    "season": "9",
+                    "episode": "7",
+                }
+            )
+        )
+        _handle_script_play(
+            {
+                "type": "episode",
+                "tvdb": "275274",
+                "title": "Rick and Morty",
+                "season": "9",
+                "episode": "1",
+            }
+        )
+
+    mock_search.assert_called_once()
+    query = mock_search.call_args.args[0]
+    assert (query.season, query.episode) == ("9", "1")
 
 
 @patch(
@@ -3272,8 +3955,8 @@ def test_handle_script_play_attaches_completed_job_for_selected_result(
 @patch("resources.lib.router._search_all_providers")
 @patch("resources.lib.router._tag_available")
 @patch("resources.lib.cache.set_cached")
-@patch("resources.lib.cache.get_cached", side_effect=RuntimeError("cache unsafe"))
-def test_handle_script_play_skips_search_cache_in_runscript_context(
+@patch("resources.lib.cache.get_cached")
+def test_handle_script_play_reuses_fresh_search_cache(
     mock_cache,
     mock_set_cache,
     mock_tag,
@@ -3285,27 +3968,145 @@ def test_handle_script_play_skips_search_cache_in_runscript_context(
     mock_end,
     mock_addon,
 ):
-    """The file-path RunScript context can crash CoreELEC inside cache profile
-    lookup, so script playback searches providers directly."""
-    from resources.lib.router import _handle_script_play
+    """A replay within the cache window reuses the search, read via the
+    RunScript-safe XML settings getter rather than Kodi's settings API."""
+    from resources.lib.router import _get_script_setting, _handle_script_play
 
     mock_addon.return_value.getSetting.side_effect = _stub_setting("false")
     chosen = {"title": "The.Odyssey.2026.mkv", "link": "http://hydra/nzb/odyssey"}
-    alternate = {
-        "title": "The.Odyssey.2026.1080p.mkv",
-        "link": "http://hydra/nzb/odyssey-alt",
-    }
-    mock_search.return_value = ([chosen], None)
-    mock_filter.return_value = ([chosen, alternate], [chosen, alternate])
+    mock_cache.return_value = [chosen]
+    mock_filter.return_value = ([chosen], [chosen])
     mock_dialog.return_value = chosen
 
     _handle_script_play({"type": "movie", "title": "The Odyssey", "year": "2026"})
 
-    mock_cache.assert_not_called()
+    mock_cache.assert_called_once()
+    args, kwargs = mock_cache.call_args
+    assert args == ("movie", "The Odyssey")
+    assert kwargs["settings_getter"] is _get_script_setting
+    assert kwargs["year"] == "2026"
+    mock_search.assert_not_called()
     mock_set_cache.assert_not_called()
+    assert mock_filter.call_args.args[0] == [chosen]
     mock_resolve_and_play.assert_called_once()
     mock_end.assert_not_called()
     mock_set_resolved.assert_not_called()
+
+
+@patch("xbmcaddon.Addon")
+@patch("xbmcplugin.endOfDirectory")
+@patch("xbmcplugin.setResolvedUrl")
+@patch("resources.lib.resolver.resolve_and_play")
+@patch("resources.lib.results_dialog.show_results_dialog")
+@patch("resources.lib.filter.filter_results")
+@patch("resources.lib.router._search_all_providers")
+@patch("resources.lib.router._tag_available")
+@patch("resources.lib.cache.set_cached")
+@patch("resources.lib.cache.get_cached", return_value=None)
+def test_handle_script_play_caches_search_on_miss(
+    mock_cache,
+    mock_set_cache,
+    mock_tag,
+    mock_search,
+    mock_filter,
+    mock_dialog,
+    mock_resolve_and_play,
+    mock_set_resolved,
+    mock_end,
+    mock_addon,
+):
+    from resources.lib.router import _get_script_setting, _handle_script_play
+
+    mock_addon.return_value.getSetting.side_effect = _stub_setting("false")
+    chosen = {"title": "The.Odyssey.2026.mkv", "link": "http://hydra/nzb/odyssey"}
+    mock_search.return_value = ([chosen], None)
+    mock_filter.return_value = ([chosen], [chosen])
+    mock_dialog.return_value = chosen
+
+    _handle_script_play({"type": "movie", "title": "The Odyssey", "year": "2026"})
+
+    mock_search.assert_called_once()
+    mock_set_cache.assert_called_once()
+    args, kwargs = mock_set_cache.call_args
+    assert args == ("movie", "The Odyssey", [chosen])
+    assert kwargs["settings_getter"] is _get_script_setting
+    assert kwargs["year"] == "2026"
+    mock_resolve_and_play.assert_called_once()
+
+
+@patch("xbmcaddon.Addon")
+@patch("xbmcplugin.endOfDirectory")
+@patch("xbmcplugin.setResolvedUrl")
+@patch("resources.lib.resolver.resolve_and_play")
+@patch("resources.lib.results_dialog.show_results_dialog")
+@patch("resources.lib.filter.filter_results")
+@patch("resources.lib.router._search_all_providers")
+@patch("resources.lib.router._tag_available")
+@patch(
+    "resources.lib.cache._get_cache_dir",
+    side_effect=PermissionError("read-only profile"),
+)
+def test_handle_script_play_searches_when_cache_folder_is_unusable(
+    mock_cache_dir,
+    mock_tag,
+    mock_search,
+    mock_filter,
+    mock_dialog,
+    mock_resolve_and_play,
+    mock_set_resolved,
+    mock_end,
+    mock_addon,
+):
+    """Cache trouble is a miss: the handle-less TMDBHelper play still searches
+    and resolves instead of dying silently before the provider search."""
+    from resources.lib.router import _handle_script_play
+
+    mock_addon.return_value.getSetting.side_effect = _stub_setting("false")
+    chosen = {"title": "The.Odyssey.2026.mkv", "link": "http://hydra/nzb/odyssey"}
+    mock_search.return_value = ([chosen], None)
+    mock_filter.return_value = ([chosen], [chosen])
+    mock_dialog.return_value = chosen
+
+    _handle_script_play({"type": "movie", "title": "The Odyssey", "year": "2026"})
+
+    assert mock_cache_dir.called
+    mock_search.assert_called_once()
+    mock_resolve_and_play.assert_called_once()
+
+
+@patch("xbmcaddon.Addon")
+@patch("xbmcplugin.endOfDirectory")
+@patch("xbmcplugin.setResolvedUrl")
+@patch("resources.lib.resolver.resolve_and_play")
+@patch("resources.lib.results_dialog.show_results_dialog")
+@patch("resources.lib.filter.filter_results")
+@patch("resources.lib.router._search_all_providers")
+@patch("resources.lib.router._show_error_dialog")
+@patch("resources.lib.cache.set_cached")
+@patch("resources.lib.cache.get_cached", return_value=None)
+def test_handle_script_play_does_not_cache_provider_error(
+    mock_cache,
+    mock_set_cache,
+    mock_error_dialog,
+    mock_search,
+    mock_filter,
+    mock_dialog,
+    mock_resolve_and_play,
+    mock_set_resolved,
+    mock_end,
+    mock_addon,
+):
+    from resources.lib.router import _handle_script_play
+
+    mock_addon.return_value.getSetting.side_effect = _stub_setting("false")
+    partial = {"title": "The.Odyssey.2026.mkv", "link": "http://hydra/nzb/odyssey"}
+    mock_search.return_value = ([partial], "Hydra timed out")
+
+    _handle_script_play({"type": "movie", "title": "The Odyssey", "year": "2026"})
+
+    mock_set_cache.assert_not_called()
+    mock_error_dialog.assert_called_once_with("Hydra timed out")
+    mock_resolve_and_play.assert_not_called()
 
 
 @patch(
@@ -3323,7 +4124,7 @@ def test_handle_script_play_skips_search_cache_in_runscript_context(
 @patch("resources.lib.router._search_all_providers")
 @patch("resources.lib.router._tag_available", side_effect=RuntimeError("slow history"))
 @patch("resources.lib.cache.set_cached")
-@patch("resources.lib.cache.get_cached", side_effect=RuntimeError("cache unsafe"))
+@patch("resources.lib.cache.get_cached", return_value=None)
 def test_handle_script_play_auto_select_marks_completed_lookup_done(
     mock_cache,
     mock_set_cache,
@@ -3349,8 +4150,8 @@ def test_handle_script_play_auto_select_marks_completed_lookup_done(
 
     _handle_script_play({"type": "movie", "title": "The Odyssey", "year": "2026"})
 
-    mock_cache.assert_not_called()
-    mock_set_cache.assert_not_called()
+    mock_cache.assert_called_once()
+    mock_set_cache.assert_called_once()
     mock_tag.assert_not_called()
     mock_dialog.assert_not_called()
     # Loading dialog touches i18n (Addon patched to raise -> graceful fallback).
@@ -3468,6 +4269,12 @@ def test_handle_search_picker_fetches_fallbacks_after_selection(
     args, kwargs = mock_resolve_and_play.call_args
     assert args == (primary["link"], primary["title"])
     resolver_params = dict(kwargs["params"])
+    metadata = resolver_params.pop("_playback_metadata")
+    assert metadata == {
+        "mediatype": "movie",
+        "title": "The Matrix",
+        "tmdb_id": "603",
+    }
     loader = resolver_params.pop("_fallback_candidate_loader")
     assert callable(loader)
     assert resolver_params == {
@@ -3601,8 +4408,8 @@ def test_test_connection_reports_unexpected_when_condition_false(
 
 @patch("resources.lib.http_util.notify")
 def test_test_connection_bails_early_when_url_empty(mock_notify):
-    """Empty url should short-circuit to a 'not configured' notification
-    — never issue an HTTP request."""
+    """An empty URL should short-circuit to a 'not configured' notification
+    and never issue an HTTP request."""
     _test_connection("Prowlarr", "", "http://example/api", lambda _r: True)
     msgs = [c.args[1] for c in mock_notify.call_args_list]
     assert any("not configured" in m for m in msgs), msgs
@@ -3828,7 +4635,9 @@ def test_test_webdav_connection_uses_localized_notifications(
 
         router._test_webdav_connection()
 
-        mock_notify.assert_called_once_with("NZB-DAV", labels[msg_id], duration)
+        mock_notify.assert_called_once_with(
+            ("NeNeTeePee-Stream-Kodi"), labels[msg_id], duration
+        )
 
 
 @patch("resources.lib.router._test_webdav_connection", create=True)
@@ -3867,7 +4676,7 @@ def test_get_tmdb_poster_returns_image_url_from_suggestion_api(mock_urlopen):
 
 @patch("urllib.request.urlopen")
 def test_get_tmdb_poster_returns_empty_on_api_error(mock_urlopen):
-    """Network failure must be swallowed and return '' — this runs on a
+    """Network failure must be swallowed and return ''—this runs on a
     UI thread in settings and must never raise."""
     mock_urlopen.side_effect = OSError("connection refused")
     assert _get_tmdb_poster("tt0133093") == ""
@@ -4010,8 +4819,8 @@ def test_attach_selected_result_metadata_threads_nzbget_completed_job():
 @patch("resources.lib.router.downloaded_pubdate_epochs")
 @patch("resources.lib.router.get_completed_jobs")
 def test_tag_available_requires_pubdate_match(mock_completed, mock_epochs):
-    """Same name AND same size still isn't enough when we have recorded the
-    pubdate of what we actually downloaded: a same-name repost posted on a
+    """Same name AND same size still isn't enough once the download's
+    pubdate has been recorded: a same-name repost posted on a
     different day is a DIFFERENT file and must not be marked DL / reused."""
     from resources.lib.router import _tag_available
 
@@ -4023,7 +4832,7 @@ def test_tag_available_requires_pubdate_match(mock_completed, mock_epochs):
             "bytes": 60_000_000_000,
         },
     }
-    # We downloaded the release posted at PUBDATE_A.
+    # The recorded download is the release posted at PUBDATE_A.
     mock_epochs.return_value = [1639569600]
 
     same_age = {"title": "Movie.mkv", "size": "60000000000", "pubdate": _PUBDATE_A}
@@ -4065,7 +4874,7 @@ def test_tag_available_pubdate_match_within_tolerance(mock_completed, mock_epoch
 @patch("resources.lib.router.downloaded_pubdate_epochs")
 @patch("resources.lib.router.get_completed_jobs")
 def test_tag_available_fails_open_when_no_recorded_pubdate(mock_completed, mock_epochs):
-    """No recorded pubdate for this name (e.g. downloaded before this feature,
+    """No recorded pubdate for this name (for example, downloaded before this feature,
     or via an external invocation) -> keep prior name+size behavior."""
     from resources.lib.router import _tag_available
 
@@ -4083,7 +4892,7 @@ def test_tag_available_fails_open_when_no_recorded_pubdate(mock_completed, mock_
 def test_tag_available_fails_open_when_result_pubdate_missing(
     mock_completed, mock_epochs
 ):
-    """Recorded pubdates exist but the result advertises none -> we can't
+    """Recorded pubdates exist but the result advertises none -> the code can't
     compare, so fail open rather than hide a real cache hit."""
     from resources.lib.router import _tag_available
 
@@ -4114,8 +4923,8 @@ def test_tag_available_nzbget_mode_tags_from_nzbget_history(
     mock_nzbget_history, mock_nzbdav_completed
 ):
     """In NZBGet mode the DL tag must come from NZBGet's SUCCESS history (the
-    backend that answers 'will picking this re-download?'), never from nzbdav
-    history — and it must NOT attach the nzbdav ``_completed_job`` cached-stream
+    backend that answers 'does picking this re-download?'), never from nzbdav
+    history—and it must NOT attach the nzbdav ``_completed_job`` cached-stream
     hint, because the NZBGet path always re-submits."""
     from resources.lib.router import _tag_available
 
@@ -4134,9 +4943,9 @@ def test_tag_available_nzbget_mode_tags_from_nzbget_history(
 
     assert cached.get("_available") is True
     # The corroborated match is attached for selection-time reuse (play the
-    # completed files instead of re-submitting into NZBGet's dupe check)...
+    # completed files instead of re-submitting into NZBGet's dupe check).
     assert cached.get("_nzbget_completed_job") == job
-    # ...but never as the nzbdav cached-stream hint.
+    # It is never attached as the nzbdav cached-stream hint.
     assert "_completed_job" not in cached
     assert "_available" not in other
     assert "_nzbget_completed_job" not in other
@@ -4154,7 +4963,7 @@ def test_tag_available_nzbget_mode_requires_size_match(
     mock_nzbget_history, mock_nzbdav_completed
 ):
     """NZBGet history is name-keyed like nzbdav's, so the same size gate must
-    keep a clearly-different same-name release from being marked DL."""
+    keep a clearly different same-name release from being marked DL."""
     from resources.lib.router import _tag_available
 
     mock_nzbget_history.return_value = _NzbgetDoneHistory(
@@ -4209,7 +5018,7 @@ def test_tag_available_nzbget_mode_requires_pubdate_match(
 def test_tag_available_nzbget_mode_marks_lookup_done_even_on_rpc_failure(
     mock_nzbget_history, mock_nzbdav_completed
 ):
-    """When the NZBGet history RPC fails, no result can be tagged — but the
+    """When the NZBGet history RPC fails, no result can be tagged—but the
     return value must still read as 'lookup done' so selection skips the
     per-name nzbdav history fallback, which is meaningless on the NZBGet
     path (the resolver always re-submits to NZBGet)."""
@@ -4368,7 +5177,7 @@ def _nzbget_smb_addon(smb_root):
 def test_test_nzbget_smb_reports_unreachable_when_exists_false():
     # xbmcvfs.listdir() does NOT raise for a bogus/unreachable SMB path;
     # success must be gated on a positive exists() signal, so an
-    # unreachable share reports "not reachable" (30227), not "reachable".
+    # unreachable share reports "not reachable" (30227), not "reachable."
     import sys
 
     xbmcvfs = sys.modules["xbmcvfs"]
@@ -4406,7 +5215,7 @@ def test_test_nzbget_smb_reports_reachable_when_exists_true():
         "resources.lib.http_util.notify", side_effect=fake_notify
     ):
         _test_nzbget_smb()
-    # 30226 == "SMB share reachable". Lowercase + exclude the negated phrase so
+    # 30226 == "SMB share reachable." Lowercase + exclude the negated phrase so
     # "not reachable" can't satisfy a bare "reachable" substring check.
     msg = str(notified["message"]).lower()
     assert notified["message"] == 30226 or "reachable" in msg
@@ -4585,7 +5394,7 @@ def test_xml_root_name_rejects_internal_entity_expansion():
 
 def test_xml_root_name_rejects_internal_entity_on_stdlib_fallback(monkeypatch):
     """Billion-laughs rejection must also hold on the no-defusedxml path that
-    packaged Kodi installs take — the gap the previous guard left open."""
+    packaged Kodi installs take—the gap the previous guard left open."""
     import xml.etree.ElementTree as stdlib_et
 
     from resources.lib import xml_safety
@@ -4657,11 +5466,11 @@ def test_release_dupe_key_episode_prefixes_tvdb_then_imdb_with_se():
 def test_nzbget_dupe_submission_scores_pick_highest_and_backups_descending():
     from resources.lib.router_play import _nzbget_dupe_submission_for_selection
 
-    selected = {"link": "http://i/pick.nzb", "title": "The Movie 2024 1080p"}
+    selected = {"link": "http://i/pick.nzb", "title": "The Movie 2024 1080p-GRP"}
     filtered = [
         selected,
-        {"link": "http://i/a.nzb", "title": "The Movie 2024 1080p"},  # same name
-        {"link": "http://i/b.nzb", "title": "the  movie  2024  1080P"},  # norm-equal
+        {"link": "http://i/a.nzb", "title": "The Movie 2024 1080p-GRP"},  # same name
+        {"link": "http://i/b.nzb", "title": "the  movie  2024  1080P-grp"},  # norm-eq
         {"link": "http://i/c.nzb", "title": "Different Movie"},  # different
     ]
     identity = {"type": "movie", "imdb": "tt42", "title": "The Movie", "year": "2024"}
@@ -4671,13 +5480,12 @@ def test_nzbget_dupe_submission_scores_pick_highest_and_backups_descending():
     ):
         dupe = _nzbget_dupe_submission_for_selection(selected, filtered, identity)
     # Release-scoped key: content id prefix + the pick's normalized release name.
-    assert dupe["key"] == "imdb=42|the-movie-2024-1080p"
+    assert dupe["key"] == "imdb=42|the-movie-2024-1080p-grp"
     assert [b["link"] for b in dupe["backups"]] == ["http://i/a.nzb", "http://i/b.nzb"]
-    # Pick strictly highest; backups strictly-lower descending.
-    assert all(b["score"] < dupe["pick_score"] for b in dupe["backups"])
-    assert [b["score"] for b in dupe["backups"]] == sorted(
-        [b["score"] for b in dupe["backups"]], reverse=True
-    )
+    # Pick strictly highest; backups strictly lower descending.
+    assert "pick_score" not in dupe
+    assert all("score" not in b for b in dupe["backups"])
+    assert "score_base" not in dupe
 
 
 def test_nzbget_dupe_submission_none_when_no_same_name_backups():
@@ -4714,8 +5522,8 @@ def test_nzbget_dupe_submission_none_when_no_release_name():
 def test_nzbget_dupe_submission_none_when_backend_or_setting_off():
     from resources.lib.router_play import _nzbget_dupe_submission_for_selection
 
-    selected = {"link": "http://i/pick.nzb", "title": "X"}
-    filtered = [selected, {"link": "http://i/a.nzb", "title": "X"}]
+    selected = {"link": "http://i/pick.nzb", "title": "X 1080p-GRP"}
+    filtered = [selected, {"link": "http://i/a.nzb", "title": "X 1080p-GRP"}]
     identity = {"type": "movie", "imdb": "tt1"}
     with patch(
         "resources.lib.router._get_addon_setting",
@@ -4724,11 +5532,21 @@ def test_nzbget_dupe_submission_none_when_backend_or_setting_off():
         assert (
             _nzbget_dupe_submission_for_selection(selected, filtered, identity) is None
         )
+    # The nzbdav fallback switch no longer gates NZBGet backups.
     with patch(
         "resources.lib.router._get_addon_setting",
         _dupe_setting_getter(
             {"nzbget_enabled": "true", "fallback_streams_enabled": "false"}
         ),
+    ):
+        assert (
+            _nzbget_dupe_submission_for_selection(selected, filtered, identity)
+            is not None
+        )
+    # Only Maximum duplicate backups = 0 turns them off.
+    with patch(
+        "resources.lib.router._get_addon_setting",
+        _dupe_setting_getter({"nzbget_enabled": "true", "nzbget_max_backups": "0"}),
     ):
         assert (
             _nzbget_dupe_submission_for_selection(selected, filtered, identity) is None
@@ -4738,17 +5556,20 @@ def test_nzbget_dupe_submission_none_when_backend_or_setting_off():
 def test_nzbget_dupe_submission_caps_backups_by_setting():
     from resources.lib.router_play import _nzbget_dupe_submission_for_selection
 
-    selected = {"link": "http://i/pick.nzb", "title": "X"}
+    selected = {"link": "http://i/pick.nzb", "title": "X 1080p-GRP"}
     filtered = [selected] + [
-        {"link": "http://i/{}.nzb".format(n), "title": "X"} for n in range(10)
+        {"link": "http://i/{}.nzb".format(n), "title": "X 1080p-GRP"} for n in range(10)
     ]
     identity = {"type": "movie", "imdb": "tt1"}
     with patch(
         "resources.lib.router._get_addon_setting",
-        _dupe_setting_getter({"nzbget_enabled": "true", "fallback_streams_max": "3"}),
+        _dupe_setting_getter({"nzbget_enabled": "true", "nzbget_max_backups": "3"}),
     ):
         dupe = _nzbget_dupe_submission_for_selection(selected, filtered, identity)
-    assert len(dupe["backups"]) == 3
+    # Every same-release row is carried; the worker caps LIVE backups at 3
+    # after same-posting dedup, so collapsed rows never use up a slot.
+    assert dupe["max_backups"] == 3
+    assert len(dupe["backups"]) == 10
 
 
 def test_release_dupe_key_episode_without_numeric_se_stays_distinct():
@@ -4782,8 +5603,11 @@ def test_script_play_resolve_selected_attaches_nzbget_dupe_end_to_end():
         "year": "1999",
         "imdb": "tt0133093",
     }
-    selected = {"link": "http://i/pick.nzb", "title": "The Matrix 1999 1080p"}
-    filtered = [selected, {"link": "http://i/b.nzb", "title": "The Matrix 1999 1080p"}]
+    selected = {"link": "http://i/pick.nzb", "title": "The Matrix 1999 1080p-GRP"}
+    filtered = [
+        selected,
+        {"link": "http://i/b.nzb", "title": "The Matrix 1999 1080p-GRP"},
+    ]
     captured = {}
 
     def fake_rap(link, title, params=None):
@@ -4807,52 +5631,69 @@ def test_script_play_resolve_selected_attaches_nzbget_dupe_end_to_end():
         router_scriptplay._script_play_resolve_selected(params, selected, filtered, {})
 
     dupe = captured["params"]["_nzbget_dupe"]
-    assert dupe["key"] == "imdb=0133093|the-matrix-1999-1080p"
+    assert dupe["key"] == "imdb=0133093|the-matrix-1999-1080p-grp"
     assert [b["link"] for b in dupe["backups"]] == ["http://i/b.nzb"]
-    assert dupe["backups"][0]["score"] < dupe["pick_score"]
+    assert "score" not in dupe["backups"][0]
 
 
-def test_attach_nzbget_dupe_builds_loader_with_thread_safe_getter():
-    # The backup worker runs the fallback loader OFF-THREAD. On the handle-based
-    # /play path resolver_params carries a loader built with a None getter, which
-    # would call xbmcaddon.Addon().getSetting off the main thread (CoreELEC crash
-    # class). _attach_nzbget_dupe must instead build the dupe loader with the
-    # pure-XML _get_script_setting (round-2 review finding: off-thread getSetting).
+def test_attach_nzbget_dupe_builds_no_manifest_loader():
+    # The fallback loader downloaded every candidate NZB a second time and the
+    # fleet waited for it, yet it could only return rows the same-release rule
+    # had already made backups (or left out on purpose). On the NZBGet backend
+    # it is not built at all; a stale loader in the params is never reused.
     from resources.lib import router_play
 
-    seen = {}
-
-    def _factory(selected, results, settings_getter=None):
-        seen["getter"] = settings_getter
-        return "FRESH_LOADER"
-
-    # Handle path: no "_settings_getter"; a stale None-getter loader is present.
     params = {"_fallback_candidate_loader": "STALE_NONE_GETTER_LOADER"}
-    stub_dupe = {"key": "k", "pick_score": 2, "backups": [{"link": "u", "score": 1}]}
-    with patch(
+    stub_dupe = {"key": "k", "backups": [{"link": "u"}]}
+    selected = {"link": "p"}
+    with patch("resources.lib.router_play._dupe_max_backups", return_value=-1), patch(
         "resources.lib.router_play._nzbget_dupe_submission_for_selection",
         return_value=stub_dupe,
     ), patch(
-        "resources.lib.router._fallback_candidate_loader_for_selection",
-        side_effect=_factory,
-    ):
-        router_play._attach_nzbget_dupe(params, {"link": "p"}, [{"link": "p"}], {})
+        "resources.lib.router._fallback_candidate_loader_for_selection"
+    ) as factory:
+        router_play._attach_nzbget_dupe(params, selected, [selected], {})
 
-    assert seen.get("getter") is _get_script_setting
-    assert params["_nzbget_dupe"]["loader"] == "FRESH_LOADER"
+    factory.assert_not_called()
+    dupe = params["_nzbget_dupe"]
+    assert "loader" not in dupe
+    assert "loader_limit" not in dupe
+    assert "loader_stop" not in dupe
+    assert "_fallback_stop" not in selected
+    assert dupe["pick"]["link"] == "p"
 
 
 def test_nzbget_dupe_submission_reports_standby_max_for_extras_bound():
     # The submission carries max_backups so the backup worker can bound its loader
-    # extras against the same "Maximum standby fallback streams" cap (round-2
-    # review finding: extras must count against the standby cap).
+    # extras against the same nzbget_max_backups cap (round-2 review finding:
+    # extras must count against the cap).
     from resources.lib.router_play import _nzbget_dupe_submission_for_selection
 
-    selected = {"link": "http://i/pick.nzb", "title": "The Matrix 1999 1080p"}
+    selected = {"link": "http://i/pick.nzb", "title": "The Matrix 1999 1080p-GRP"}
     filtered = [
         selected,
-        {"link": "http://i/b.nzb", "title": "The Matrix 1999 1080p"},
-        {"link": "http://i/c.nzb", "title": "The Matrix 1999 1080p"},
+        {"link": "http://i/b.nzb", "title": "The Matrix 1999 1080p-GRP"},
+        {"link": "http://i/c.nzb", "title": "The Matrix 1999 1080p-GRP"},
+    ]
+    identity = {"type": "movie", "imdb": "tt0133093"}
+    with patch(
+        "resources.lib.router._get_addon_setting",
+        _dupe_setting_getter({"nzbget_enabled": "true", "nzbget_max_backups": "2"}),
+    ):
+        dupe = _nzbget_dupe_submission_for_selection(selected, filtered, identity)
+    assert dupe["max_backups"] == 2  # exactly nzbget_max_backups
+    assert len(dupe["backups"]) == 2  # same-name backups already capped at 2
+
+
+def test_nzbget_dupe_submission_unlimited_by_default():
+    # nzbget_max_backups defaults to -1: every same-release row is a backup,
+    # with no cap at all (fallback_streams_max no longer applies to NZBGet).
+    from resources.lib.router_play import _nzbget_dupe_submission_for_selection
+
+    selected = {"link": "http://i/pick.nzb", "title": "The Matrix 1999 1080p-GRP"}
+    filtered = [selected] + [
+        {"link": "http://i/{}.nzb".format(i), "title": "The Matrix 1999 1080p-GRP"}
+        for i in range(60)
     ]
     identity = {"type": "movie", "imdb": "tt0133093"}
     with patch(
@@ -4860,28 +5701,8 @@ def test_nzbget_dupe_submission_reports_standby_max_for_extras_bound():
         _dupe_setting_getter({"nzbget_enabled": "true", "fallback_streams_max": "2"}),
     ):
         dupe = _nzbget_dupe_submission_for_selection(selected, filtered, identity)
-    assert dupe["max_backups"] == 2  # exactly fallback_streams_max
-    assert len(dupe["backups"]) == 2  # same-name backups already capped at 2
-
-
-def test_nzbget_dupe_submission_honors_fallback_streams_max_above_five():
-    # No code-level ceiling: fallback_streams_max is honored as configured,
-    # even above the old hard-coded cap of 5.
-    from resources.lib.router_play import _nzbget_dupe_submission_for_selection
-
-    selected = {"link": "http://i/pick.nzb", "title": "The Matrix 1999 1080p"}
-    filtered = [selected] + [
-        {"link": "http://i/{}.nzb".format(i), "title": "The Matrix 1999 1080p"}
-        for i in range(8)
-    ]
-    identity = {"type": "movie", "imdb": "tt0133093"}
-    with patch(
-        "resources.lib.router._get_addon_setting",
-        _dupe_setting_getter({"nzbget_enabled": "true", "fallback_streams_max": "8"}),
-    ):
-        dupe = _nzbget_dupe_submission_for_selection(selected, filtered, identity)
-    assert dupe["max_backups"] == 8
-    assert len(dupe["backups"]) == 8
+    assert dupe["max_backups"] == -1
+    assert len(dupe["backups"]) == 60
 
 
 def test_hydra_duplicate_lookup_enabled_with_default_url_left_unset():
@@ -4947,20 +5768,26 @@ def test_nzbget_dupe_scores_ride_on_the_wall_clock_base():
     # a failed playback (review threads: replay dupe scores).
     from resources.lib.router_play import _nzbget_dupe_submission_for_selection
 
-    selected = {"link": "http://i/pick.nzb", "title": "The Matrix 1999 1080p"}
-    filtered = [selected, {"link": "http://i/b.nzb", "title": "The Matrix 1999 1080p"}]
+    selected = {"link": "http://i/pick.nzb", "title": "The Matrix 1999 1080p-GRP"}
+    filtered = [
+        selected,
+        {"link": "http://i/b.nzb", "title": "The Matrix 1999 1080p-GRP"},
+    ]
     identity = {"type": "movie", "imdb": "tt0133093"}
     with patch(
         "resources.lib.router._get_addon_setting",
         _dupe_setting_getter({"nzbget_enabled": "true"}),
     ), patch("resources.lib.router_play._dupe_score_base", return_value=100000):
         dupe = _nzbget_dupe_submission_for_selection(selected, filtered, identity)
+        from resources.lib.nzbget_fleet_run import _prepare_legacy_scores
+
+        _prepare_legacy_scores(dupe)
     assert dupe["score_base"] == 100000
     assert dupe["pick_score"] == 100000  # the pick IS the base
     assert [b["score"] for b in dupe["backups"]] == [100000 - 1]  # below it
     # The real base is wall-clock derived: strictly positive, inside NZBGet's
     # 32-bit int score range, and different across nearby submissions -- a
-    # replay 30s after a SUCCESS must OUTRANK it, not tie it (equal is not
+    # replay 30 s after a SUCCESS must OUTRANK it, not tie it (equal is not
     # higher, so a tie would suppress the re-download).
     from resources.lib.router_play import _dupe_score_base
 
@@ -4974,49 +5801,45 @@ def test_nzbget_dupe_scores_ride_on_the_wall_clock_base():
     assert _dupe_score_base() < 2_000_000_000  # far inside int32 for decades
 
 
-def test_attach_nzbget_dupe_allows_loader_only_submission():
+def test_attach_nzbget_dupe_allows_hydra_uploads_only_submission():
     # NZBHydra collapses mirrors into one picker row -> no same-name backups --
-    # but the fallback loader can still supply same-content duplicate uploads.
-    # The attach must then produce a loader-only submission (empty backups,
-    # DupeKey + based pick score) instead of dropping the widened pool
-    # (review thread: loader-only duplicate backups).
+    # but its retained duplicate uploads can still supply them. The attach
+    # must then produce a submission with empty backups and the uploads
+    # lookup instead of dropping the widened pool.
     from resources.lib import router_play
 
     params = {}
-    selected = {"link": "http://i/pick.nzb", "title": "The Matrix 1999 1080p"}
+    selected = {"link": "http://i/pick.nzb", "title": "The Matrix 1999 1080p-GRP"}
     filtered = [selected]  # single row: no same-name backups
     identity = {"type": "movie", "imdb": "tt0133093"}
     with patch(
         "resources.lib.router._get_addon_setting",
         _dupe_setting_getter({"nzbget_enabled": "true"}),
     ), patch(
-        "resources.lib.router._fallback_candidate_loader_for_selection",
-        return_value="LOADER",
+        "resources.lib.router_play._hydra_uploads_loader", return_value="UPLOADS"
     ), patch(
         "resources.lib.router_play._dupe_score_base", return_value=100000
     ):
         router_play._attach_nzbget_dupe(params, selected, filtered, identity)
     dupe = params["_nzbget_dupe"]
     assert dupe["backups"] == []
-    assert dupe["loader"] == "LOADER"
-    assert dupe["key"] == "imdb=0133093|the-matrix-1999-1080p"
-    assert dupe["pick_score"] == 100000  # the pick IS the base
-    assert dupe["score_base"] == 100000
+    assert dupe["hydra_uploads"] == "UPLOADS"
+    assert "loader" not in dupe
+    assert dupe["key"] == "imdb=0133093|the-matrix-1999-1080p-grp"
+    assert "pick_score" not in dupe
+    assert "score_base" not in dupe
 
 
-def test_attach_nzbget_dupe_no_loader_only_when_loader_absent():
-    # Single row AND no loader (pool provably has no peers) -> plain submit.
+def test_attach_nzbget_dupe_plain_submit_without_backups_or_uploads():
+    # Single row AND no retained uploads to check -> plain submit.
     from resources.lib import router_play
 
     params = {}
-    selected = {"link": "http://i/pick.nzb", "title": "The Matrix 1999 1080p"}
+    selected = {"link": "http://i/pick.nzb", "title": "The Matrix 1999 1080p-GRP"}
     with patch(
         "resources.lib.router._get_addon_setting",
         _dupe_setting_getter({"nzbget_enabled": "true"}),
-    ), patch(
-        "resources.lib.router._fallback_candidate_loader_for_selection",
-        return_value=None,
-    ):
+    ), patch("resources.lib.router_play._hydra_uploads_loader", return_value=None):
         router_play._attach_nzbget_dupe(
             params, selected, [selected], {"type": "movie", "imdb": "tt0133093"}
         )
@@ -5033,12 +5856,12 @@ def test_same_name_backups_carry_their_own_pubdates():
 
     selected = {
         "link": "http://i/pick.nzb",
-        "title": "The Matrix 1999 1080p",
+        "title": "The Matrix 1999 1080p-GRP",
         "pubdate": "Mon, 01 Jun 2026 10:00:00 +0000",
     }
     backup_row = {
         "link": "http://i/b.nzb",
-        "title": "The Matrix 1999 1080p",
+        "title": "The Matrix 1999 1080p-GRP",
         "pubdate": "Tue, 02 Jun 2026 11:00:00 +0000",
     }
     with patch(
@@ -5060,7 +5883,7 @@ def test_play_auto_select_attaches_nzbget_completed_hint():
     # (review finding: reuse before auto-select submission).
     from resources.lib.router_play import _handle_play_auto_select
 
-    best = {"link": "http://i/pick.nzb", "title": "The Matrix 1999 1080p"}
+    best = {"link": "http://i/pick.nzb", "title": "The Matrix 1999 1080p-GRP"}
     captured = {}
 
     def fake_resolve(handle, params):
@@ -5095,9 +5918,9 @@ def test_retry_pick_outranks_bigger_earlier_fleet_within_seconds():
     # (round-6 review finding).
     from resources.lib.router_play import _nzbget_dupe_submission_for_selection
 
-    selected = {"link": "http://i/pick.nzb", "title": "The Matrix 1999 1080p"}
+    selected = {"link": "http://i/pick.nzb", "title": "The Matrix 1999 1080p-GRP"}
     five_backups = [selected] + [
-        {"link": "http://i/b{}.nzb".format(i), "title": "The Matrix 1999 1080p"}
+        {"link": "http://i/b{}.nzb".format(i), "title": "The Matrix 1999 1080p-GRP"}
         for i in range(5)
     ]
     identity = {"type": "movie", "imdb": "tt0133093"}
@@ -5109,14 +5932,303 @@ def test_retry_pick_outranks_bigger_earlier_fleet_within_seconds():
             old = _nzbget_dupe_submission_for_selection(
                 selected, five_backups, identity
             )
+            from resources.lib.nzbget_fleet_run import _prepare_legacy_scores
+
+            _prepare_legacy_scores(old)
         with patch(
             "resources.lib.router_play._dupe_score_base", return_value=100003
         ):  # retry 3 "seconds" later, only one backup this time
             retry = _nzbget_dupe_submission_for_selection(
                 selected, [selected, five_backups[1]], identity
             )
+            _prepare_legacy_scores(retry)
     old_max = max([old["pick_score"]] + [b["score"] for b in old["backups"]])
     assert retry["pick_score"] > old_max  # strictly higher -> NZBGet re-downloads
     # Intra-fleet ordering is preserved below the base.
     assert retry["pick_score"] == 100003
     assert all(b["score"] < retry["pick_score"] for b in retry["backups"])
+
+
+def test_attach_nzbget_dupe_builds_nothing_off_the_nzbget_backend():
+    # Duplicate fleets are NZBGet-only: on nzbdav (or any other backend) the
+    # attach step must not build the backup lookups or touch the selection.
+    from resources.lib import router_play
+
+    selected = {"link": "p", "title": "Movie.2020.1080p.WEB-DL.x264-GRP"}
+    params = {
+        "_nzbget_dupe": "STALE",
+        "_settings_getter": lambda key, default="": (
+            "0" if key == "playback_backend" else default
+        ),
+    }
+    with patch(
+        "resources.lib.router._fallback_candidate_loader_for_selection"
+    ) as loader, patch("resources.lib.router_play._hydra_uploads_loader") as hydra:
+        filtered = [selected, dict(selected)]
+        router_play._attach_nzbget_dupe(params, selected, filtered, {})
+    assert "_nzbget_dupe" not in params
+    assert "_fallback_stop" not in selected
+    loader.assert_not_called()
+    hydra.assert_not_called()
+
+
+def test_provider_cache_tag_names_enabled_providers():
+    from resources.lib.router import _provider_cache_tag
+
+    settings = {
+        "nzbhydra_enabled": "false",
+        "prowlarr_enabled": "true",
+        "prowlarr_host": "http://prowlarr:9696",
+        "prowlarr_indexer_ids": "1,2",
+    }
+
+    def getter(key, default=""):
+        return settings.get(key, default)
+
+    assert _provider_cache_tag(getter) == "prowlarr=http://prowlarr:9696|1,2|;max=25"
+    settings["prowlarr_indexer_ids"] = "1"
+    assert _provider_cache_tag(getter) == "prowlarr=http://prowlarr:9696|1|;max=25"
+
+
+@patch("resources.lib.direct_indexers.get_configured_indexers")
+def test_provider_cache_tag_changes_with_enabled_direct_indexers(mock_indexers):
+    """Toggling one direct indexer must change the key, not keep stale rows."""
+    from resources.lib.router import _provider_cache_tag
+
+    settings = {"direct_indexers_enabled": "true"}
+
+    def getter(key, default=""):
+        return settings.get(key, default)
+
+    mock_indexers.return_value = [
+        {"id": "geek", "api_url": "https://geek/api"},
+        {"id": "slug", "api_url": "https://slug/api"},
+    ]
+    both = _provider_cache_tag(getter)
+    mock_indexers.return_value = [{"id": "geek", "api_url": "https://geek/api"}]
+    assert _provider_cache_tag(getter) != both
+    mock_indexers.side_effect = RuntimeError("settings unavailable")
+    assert _provider_cache_tag(getter) == "direct=?;max=25"
+
+
+def test_provider_cache_tag_uses_schema_url_defaults():
+    """An unsaved Hydra/Prowlarr URL keys like the schema default the plugin
+    path's Kodi getter returns, so both paths share one entry."""
+    from resources.lib.router import _provider_cache_tag
+
+    flags = {"nzbhydra_enabled": "true", "prowlarr_enabled": "true"}
+
+    def raw_xml(key, default=""):  # RunScript reader: missing key -> default
+        return flags.get(key, default)
+
+    def kodi(key, default=""):  # plugin path: Kodi fills the schema default
+        schema = {
+            "hydra_url": "http://localhost:5076/",
+            "prowlarr_host": "http://localhost:9696",
+        }
+        return flags.get(key, schema.get(key, default))
+
+    assert _provider_cache_tag(raw_xml) == _provider_cache_tag(kodi)
+
+
+@patch("resources.lib.router_play._play_search_getter")
+@patch("resources.lib.router._search_all_providers")
+def test_play_and_script_paths_do_not_share_cache_across_provider_sets(
+    mock_search, mock_play_getter
+):
+    """``/play`` forces NZBHydra2 on; a Prowlarr-only TMDBHelper play must not
+    reuse its cached results (nor the reverse)."""
+    from resources.lib.router_play import _search_with_cache
+    from resources.lib.router_scriptplay import _script_play_search_results
+
+    settings = {"nzbhydra_enabled": "false", "prowlarr_enabled": "true"}
+    mock_play_getter.return_value = lambda key, default="": (
+        "true" if key == "nzbhydra_enabled" else settings.get(key, default)
+    )
+    hydra_row = {"title": "Task.S01E03.Hydra.mkv", "link": "http://hydra/1"}
+    prowlarr_row = {"title": "Task.S01E03.Prowlarr.mkv", "link": "http://prowlarr/1"}
+    kwargs = dict(year="2025", imdb="tt1", season="1", episode="3", tvdb="", tmdb_id="")
+
+    with patch(
+        "resources.lib.router._get_script_setting",
+        side_effect=lambda key, default="": settings.get(key, default),
+    ), patch("resources.lib.cache._get_cache_ttl_seconds", return_value=1800):
+        mock_search.return_value = ([hydra_row], None)
+        assert _search_with_cache("episode", "Task", kwargs) == ([hydra_row], None)
+
+        mock_search.return_value = ([prowlarr_row], None)
+        assert _script_play_search_results("episode", "Task", kwargs, MagicMock()) == [
+            prowlarr_row
+        ]
+        assert mock_search.call_count == 2
+
+        # Each path now hits its own entry. A row read back from the cache is
+        # marked as a parsing pass of its own (``filter.resume_attached``).
+        def unmarked(rows):
+            return [{k: v for k, v in row.items() if k != "_attached"} for row in rows]
+
+        hydra_mark = hydra_row.pop("_attached", None)
+        prowlarr_row.pop("_attached", None)
+        cached, error = _search_with_cache("episode", "Task", kwargs)
+        assert (unmarked(cached), error) == ([hydra_row], None)
+        assert cached[0]["_attached"] and cached[0]["_attached"] != hydra_mark
+        assert unmarked(
+            _script_play_search_results("episode", "Task", kwargs, MagicMock())
+        ) == [prowlarr_row]
+        assert mock_search.call_count == 2
+
+
+def test_provider_cache_tag_includes_max_results():
+    from resources.lib.router import _provider_cache_tag
+
+    settings = {"nzbhydra_enabled": "true", "max_results": "25"}
+
+    def getter(key, default=""):
+        return settings.get(key, default)
+
+    small = _provider_cache_tag(getter)
+    settings["max_results"] = "100"
+    assert _provider_cache_tag(getter) != small
+
+
+def test_search_all_providers_reports_partial_outcome():
+    from resources.lib.router import _search_all_providers
+
+    row = {"title": "Movie.2026.mkv", "link": "http://hydra/1"}
+    settings = {"nzbhydra_enabled": "true", "prowlarr_enabled": "true"}
+
+    def getter(key, default=""):
+        return settings.get(key, default)
+
+    outcomes = [("NZBHydra2", ([row], None)), ("Prowlarr", ([], "Prowlarr down"))]
+    outcome = {}
+    with patch("resources.lib.router._run_provider_jobs", return_value=outcomes), patch(
+        "resources.lib.router._build_provider_jobs", return_value=[]
+    ):
+        results, error = _search_all_providers(
+            SearchQuery("movie", "Movie", year="2026"),
+            settings_getter=getter,
+            outcome=outcome,
+        )
+    assert results == [row] and error is None
+    assert outcome == {"complete": False}
+
+
+@patch("resources.lib.router_play._play_search_getter")
+@patch("resources.lib.router._search_all_providers")
+def test_partial_provider_results_are_not_cached(mock_search, mock_play_getter):
+    """A provider that failed while another answered must be retried next time."""
+    from resources.lib.router_play import _search_with_cache
+    from resources.lib.router_scriptplay import _script_play_search_results
+
+    settings = {"prowlarr_enabled": "true"}
+    mock_play_getter.return_value = lambda key, default="": settings.get(key, default)
+    row = {"title": "Task.S01E03.mkv", "link": "http://prowlarr/1"}
+
+    def partial(query, settings_getter=None, outcome=None):
+        outcome["complete"] = False
+        return [row], None
+
+    mock_search.side_effect = partial
+    kwargs = dict(year="2025", imdb="tt1", season="1", episode="3", tvdb="", tmdb_id="")
+    with patch(
+        "resources.lib.router._get_script_setting",
+        side_effect=lambda key, default="": settings.get(key, default),
+    ), patch("resources.lib.cache._get_cache_ttl_seconds", return_value=1800):
+        _search_with_cache("episode", "Task", kwargs)
+        _search_with_cache("episode", "Task", kwargs)
+        _script_play_search_results("episode", "Task", kwargs, MagicMock())
+        _script_play_search_results("episode", "Task", kwargs, MagicMock())
+    assert mock_search.call_count == 4
+
+
+@patch("resources.lib.direct_indexers.get_configured_indexers")
+def test_provider_cache_tag_changes_when_api_keys_rotate(mock_indexers):
+    """Cached download links embed API keys: a rotated key must miss, and the
+    tag must never carry the raw key."""
+    from resources.lib.router import _provider_cache_tag
+
+    settings = {
+        "nzbhydra_enabled": "true",
+        "prowlarr_enabled": "true",
+        "direct_indexers_enabled": "true",
+        "hydra_api_key": "hydra-old",
+        "prowlarr_api_key": "prowlarr-old",
+    }
+
+    def getter(key, default=""):
+        return settings.get(key, default)
+
+    mock_indexers.return_value = [
+        {"id": "geek", "api_url": "https://geek/api", "api_key": "geek-old"}
+    ]
+    before = _provider_cache_tag(getter)
+    assert "old" not in before
+    for key in ("hydra_api_key", "prowlarr_api_key"):
+        settings[key] = key + "-new"
+        assert _provider_cache_tag(getter) != before
+        before = _provider_cache_tag(getter)
+    mock_indexers.return_value = [
+        {"id": "geek", "api_url": "https://geek/api", "api_key": "geek-new"}
+    ]
+    assert _provider_cache_tag(getter) != before
+
+
+def test_provider_snapshot_seeds_the_prowlarr_schema_default():
+    """An unsaved Prowlarr host searches the schema default, as the cache tag
+    assumes, on the raw-XML RunScript path."""
+    from resources.lib.router_search import _PROVIDER_SEARCH_SETTING_DEFAULTS
+
+    assert _PROVIDER_SEARCH_SETTING_DEFAULTS["prowlarr_host"] == "http://localhost:9696"
+
+
+def test_search_all_providers_marks_partial_direct_fanout_incomplete():
+    from resources.lib.router import _search_all_providers
+
+    row = {"title": "Movie.2026.mkv", "link": "https://geek/1"}
+    settings = {"direct_indexers_enabled": "true"}
+
+    def getter(key, default=""):
+        return settings.get(key, default)
+
+    def build_jobs(*_args, direct_outcome=None, **_kwargs):
+        direct_outcome["complete"] = False  # one direct indexer failed
+        return []
+
+    outcome = {}
+    with patch(
+        "resources.lib.router._build_provider_jobs", side_effect=build_jobs
+    ), patch(
+        "resources.lib.router._run_provider_jobs",
+        return_value=[("Direct indexer", ([row], None))],
+    ):
+        results, error = _search_all_providers(
+            SearchQuery("movie", "Movie"), settings_getter=getter, outcome=outcome
+        )
+    assert results == [row] and error is None
+    assert outcome == {"complete": False}
+
+
+def test_retargeting_an_episode_drops_the_requested_episodes_metadata():
+    """A premiere request redirected to E08 must not keep E01's title/TMDB id."""
+    from resources.lib.playback_context import metadata_from_params
+    from resources.lib.router_scriptplay import _retarget_episode_params
+
+    params = {
+        "type": "episode",
+        "title": "Rick and Morty",
+        "tvshow_tmdb_id": "60625",
+        "episode_tmdb_id": "11759791",
+        "episode_title": "Premiere",
+        "ep_season": "2",
+        "ep_episode": "1",
+        "season": "2",
+        "episode": "1",
+    }
+    _retarget_episode_params(params, "2", "8")
+
+    metadata = metadata_from_params(params)
+    assert (metadata["season"], metadata["episode"]) == (2, 8)
+    assert "episode_tmdb_id" not in metadata
+    assert metadata["title"] != "Premiere"
+    assert metadata["tmdb_id"] == 60625 or metadata["tmdb_id"] == "60625"

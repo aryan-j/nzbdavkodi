@@ -67,24 +67,24 @@ msgid "2160p / 4K"
 msgstr "2160p / 4K"
 
 msgctxt "#30015"
-msgid "1080p"
-msgstr "1080p"
+msgid "1080p(i)"
+msgstr "1080p(i)"
 
 msgctxt "#30016"
-msgid "720p"
-msgstr "720p"
+msgid "720p(i)"
+msgstr "720p(i)"
 
 msgctxt "#30017"
-msgid "480p"
-msgstr "480p"
+msgid "480p(i)"
+msgstr "480p(i)"
 
 msgctxt "#30018"
 msgid "HDR"
 msgstr "HDR"
 
 msgctxt "#30019"
-msgid "HDR10"
-msgstr "HDR10"
+msgid "HDR / HDR10"
+msgstr "HDR / HDR10"
 
 msgctxt "#30020"
 msgid "HDR10+"
@@ -159,8 +159,8 @@ msgid "MPEG-2"
 msgstr "MPEG-2"
 
 msgctxt "#30038"
-msgid "Language"
-msgstr "Language"
+msgid "Languages"
+msgstr "Languages"
 
 msgctxt "#30039"
 msgid "English"
@@ -223,8 +223,8 @@ msgid "Release Groups"
 msgstr "Release Groups"
 
 msgctxt "#30054"
-msgid "Configure Preferred Groups..."
-msgstr "Configure Preferred Groups..."
+msgid "Preferred groups (non-REMUX)"
+msgstr "Preferred groups (non-REMUX)"
 
 msgctxt "#30055"
 msgid "Configure Excluded Groups..."
@@ -295,8 +295,8 @@ msgid "Search Cache"
 msgstr "Search Cache"
 
 msgctxt "#30072"
-msgid "Cache duration (seconds, 0=disabled)"
-msgstr "Cache duration (seconds, 0=disabled)"
+msgid "Cache duration (minutes, 0=off)"
+msgstr "Cache duration (minutes, 0=off)"
 
 msgctxt "#30073"
 msgid "Stream Resilience"
@@ -375,8 +375,8 @@ msgid "Settings"
 msgstr "Settings"
 
 msgctxt "#30093"
-msgid "Install NZB-DAV Player To"
-msgstr "Install NZB-DAV Player To"
+msgid "Install NeNeTeePee-Stream-Kodi Player To"
+msgstr "Install NeNeTeePee-Stream-Kodi Player To"
 
 msgctxt "#30094"
 msgid "Player installed to: {}"
@@ -495,8 +495,8 @@ msgid "NZB submit timeout (seconds)"
 msgstr "NZB submit timeout (seconds)"
 
 msgctxt "#30123"
-msgid "Force ffmpeg remux above (MB, 0=off)"
-msgstr "Force ffmpeg remux above (MB, 0=off)"
+msgid "Remux size threshold (MB, 0=off)"
+msgstr "Remux size threshold (MB, 0=off)"
 
 msgctxt "#30124"
 msgid "nzbdav rejected the submission (HTTP {0}). Server message: {1}. Check nzbdav's logs for details."
@@ -807,24 +807,24 @@ msgid "Use NZBGet instead of nzbdav for playback"
 msgstr "Use NZBGet instead of nzbdav for playback"
 
 msgctxt "#30211"
-msgid "NZBGet URL"
-msgstr "NZBGet URL"
+msgid "Server URL"
+msgstr "Server URL"
 
 msgctxt "#30212"
-msgid "NZBGet Username"
-msgstr "NZBGet Username"
+msgid "Server username"
+msgstr "Server username"
 
 msgctxt "#30213"
-msgid "NZBGet Password"
-msgstr "NZBGet Password"
+msgid "Server password"
+msgstr "Server password"
 
 msgctxt "#30214"
-msgid "NZBGet Category"
-msgstr "NZBGet Category"
+msgid "Category"
+msgstr "Category"
 
 msgctxt "#30215"
-msgid "Test NZBGet Connection"
-msgstr "Test NZBGet Connection"
+msgid "Test server connection"
+msgstr "Test server connection"
 
 msgctxt "#30216"
 msgid "Completed Folder (SMB or Local Path)"
@@ -879,8 +879,8 @@ msgid "TV search accuracy"
 msgstr "TV search accuracy"
 
 msgctxt "#30229"
-msgid "TMDB API key (optional, improves TV results via TVDB id)"
-msgstr "TMDB API key (optional, improves TV results via TVDB id)"
+msgid "TMDB API key (optional, movies and TV)"
+msgstr "TMDB API key (optional, movies and TV)"
 
 msgctxt "#30230"
 msgid "NZBGet HealthCheck=Pause: set it to Delete, None, or Park so a broken download can fail over to a duplicate"
@@ -955,36 +955,36 @@ msgid "Verify the Prowlarr URL, API key, and indexer IDs are reachable."
 msgstr "Verify the Prowlarr URL, API key, and indexer IDs are reachable."
 
 msgctxt "#30248"
-msgid "Optional TMDB API key. When set, NZB-DAV resolves a show's TVDB id and searches indexers by id for more accurate TV episode results. Stored hidden."
-msgstr "Optional TMDB API key. When set, NZB-DAV resolves a show's TVDB id and searches indexers by id for more accurate TV episode results. Stored hidden."
+msgid "Use a TMDB API key, not a TVDB key. TMDBHelper's movie IDs are converted to IMDb IDs; TV series IDs are converted to TVDB IDs when needed. IDs already supplied by the player are used directly. Without a key or if lookup fails, searches fall back to the supplied IDs or title. Stored hidden."
+msgstr "Use a TMDB API key, not a TVDB key. TMDBHelper's movie IDs are converted to IMDb IDs; TV series IDs are converted to TVDB IDs when needed. IDs already supplied by the player are used directly. Without a key or if lookup fails, searches fall back to the supplied IDs or title. Stored hidden."
 
 msgctxt "#30249"
 msgid "Switch the entire download/playback path to NZBGet instead of nzbdav."
 msgstr "Switch the entire download/playback path to NZBGet instead of nzbdav."
 
 msgctxt "#30250"
-msgid "NZBGet control address, e.g. http://host:6789."
-msgstr "NZBGet control address, e.g. http://host:6789."
+msgid "Control address of your RustyGet or NZBGet server, e.g. http://host:6789."
+msgstr "Control address of your RustyGet or NZBGet server, e.g. http://host:6789."
 
 msgctxt "#30251"
-msgid "NZBGet control username."
-msgstr "NZBGet control username."
+msgid "Control username of the server."
+msgstr "Control username of the server."
 
 msgctxt "#30252"
-msgid "NZBGet control password. Stored hidden."
-msgstr "NZBGet control password. Stored hidden."
+msgid "Control password of the server. Stored hidden."
+msgstr "Control password of the server. Stored hidden."
 
 msgctxt "#30253"
 msgid "Category to submit downloads under. Also used to help locate the completed file."
 msgstr "Category to submit downloads under. Also used to help locate the completed file."
 
 msgctxt "#30254"
-msgid "Verify NZBGet is reachable with the current URL and credentials."
-msgstr "Verify NZBGet is reachable with the current URL and credentials."
+msgid "Verify the server is reachable with the current URL and credentials. With RustyGet chosen, also checks that the server is RustyGet."
+msgstr "Verify the server is reachable with the current URL and credentials. With RustyGet chosen, also checks that the server is RustyGet."
 
 msgctxt "#30255"
-msgid "smb:// URL or local/mounted path of NZBGet's completed-downloads base, used to play the finished file."
-msgstr "smb:// URL or local/mounted path of NZBGet's completed-downloads base, used to play the finished file."
+msgid "smb:// URL or local/mounted path of the server's completed-downloads base, used to play the finished file."
+msgstr "smb:// URL or local/mounted path of the server's completed-downloads base, used to play the finished file."
 
 msgctxt "#30256"
 msgid "Verify the completed-downloads folder (SMB share or local path) is reachable."
@@ -1123,148 +1123,148 @@ msgid "Master switch for direct Newznab indexers. Use this if you don't run Prow
 msgstr "Master switch for direct Newznab indexers. Use this if you don't run Prowlarr or NZBHydra2."
 
 msgctxt "#30290"
-msgid "Install the NZB-DAV player file into TMDBHelper."
-msgstr "Install the NZB-DAV player file into TMDBHelper."
+msgid "Install the NeNeTeePee-Stream-Kodi player file into TMDBHelper and into a skin's own TMDBHelper (TMDb Bingie Helper) when one is installed. Where no default player is chosen, it becomes the default."
+msgstr "Install the NeNeTeePee-Stream-Kodi player file into TMDBHelper and into a skin's own TMDBHelper (TMDb Bingie Helper) when one is installed. Where no default player is chosen, it becomes the default."
 
 msgctxt "#30291"
-msgid "Install the NZB-DAV player file into another add-on that has a players folder."
-msgstr "Install the NZB-DAV player file into another add-on that has a players folder."
+msgid "Install the NeNeTeePee-Stream-Kodi player file into another add-on that has a players folder."
+msgstr "Install the NeNeTeePee-Stream-Kodi player file into another add-on that has a players folder."
 
 msgctxt "#30292"
-msgid "Include releases with no detected HDR format (plain SDR). Unlike the other quality filters, this one is not fail-open -- disabling it removes releases whose HDR format could not be identified."
-msgstr "Include releases with no detected HDR format (plain SDR). Unlike the other quality filters, this one is not fail-open -- disabling it removes releases whose HDR format could not be identified."
+msgid "Include SDR releases: every release without a Dolby Vision, HDR10, HDR10+, or HLG tag."
+msgstr "Include SDR releases: every release without a Dolby Vision, HDR10, HDR10+, or HLG tag."
 
 msgctxt "#30293"
-msgid "Include 2160p/4K results. A release with undetected resolution is kept regardless of this setting."
-msgstr "Include 2160p/4K results. A release with undetected resolution is kept regardless of this setting."
+msgid "Include 2160p / 4K releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include 2160p / 4K releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30294"
-msgid "Include 1080p results. A release with undetected resolution is kept regardless of this setting."
-msgstr "Include 1080p results. A release with undetected resolution is kept regardless of this setting."
+msgid "Include both 1080p and interlaced 1080i releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include both 1080p and interlaced 1080i releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30295"
-msgid "Include 720p results. A release with undetected resolution is kept regardless of this setting."
-msgstr "Include 720p results. A release with undetected resolution is kept regardless of this setting."
+msgid "Include both 720p and interlaced 720i releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include both 720p and interlaced 720i releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30296"
-msgid "Include 480p results. A release with undetected resolution is kept regardless of this setting."
-msgstr "Include 480p results. A release with undetected resolution is kept regardless of this setting."
+msgid "Include both 480p and interlaced 480i releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include both 480p and interlaced 480i releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30297"
-msgid "Include HDR10 results. A release with undetected HDR format is kept regardless of this setting."
-msgstr "Include HDR10 results. A release with undetected HDR format is kept regardless of this setting."
+msgid "Include releases explicitly tagged HDR or HDR10. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include releases explicitly tagged HDR or HDR10. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30298"
-msgid "Include HDR10+ results. A release with undetected HDR format is kept regardless of this setting."
-msgstr "Include HDR10+ results. A release with undetected HDR format is kept regardless of this setting."
+msgid "Include HDR10+, HDR+, HDRPlus, HDR10Plus, and HDR10P title tags. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include HDR10+, HDR+, HDRPlus, HDR10Plus, and HDR10P title tags. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30299"
-msgid "Include Dolby Vision results. A release with undetected HDR format is kept regardless of this setting."
-msgstr "Include Dolby Vision results. A release with undetected HDR format is kept regardless of this setting."
+msgid "Include releases explicitly tagged DV, DoVi, or Dolby Vision. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include releases explicitly tagged DV, DoVi, or Dolby Vision. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30300"
-msgid "Include HLG results. A release with undetected HDR format is kept regardless of this setting."
-msgstr "Include HLG results. A release with undetected HDR format is kept regardless of this setting."
+msgid "Include HLG releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include HLG releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30301"
-msgid "Include Dolby Atmos results. A release with undetected audio format is kept regardless of this setting."
-msgstr "Include Dolby Atmos results. A release with undetected audio format is kept regardless of this setting."
+msgid "Include Atmos releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include Atmos releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30302"
-msgid "Include TrueHD results. A release with undetected audio format is kept regardless of this setting."
-msgstr "Include TrueHD results. A release with undetected audio format is kept regardless of this setting."
+msgid "Include TrueHD releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include TrueHD releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30303"
-msgid "Include DTS-HD MA results. A release with undetected audio format is kept regardless of this setting."
-msgstr "Include DTS-HD MA results. A release with undetected audio format is kept regardless of this setting."
+msgid "Include DTS-HD MA releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include DTS-HD MA releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30304"
-msgid "Include DTS:X results. A release with undetected audio format is kept regardless of this setting."
-msgstr "Include DTS:X results. A release with undetected audio format is kept regardless of this setting."
+msgid "Include DTS:X releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include DTS:X releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30305"
-msgid "Include DD+ (EAC3) results. A release with undetected audio format is kept regardless of this setting."
-msgstr "Include DD+ (EAC3) results. A release with undetected audio format is kept regardless of this setting."
+msgid "Include DD+ (EAC3) releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include DD+ (EAC3) releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30306"
-msgid "Include DD (AC3) results. A release with undetected audio format is kept regardless of this setting."
-msgstr "Include DD (AC3) results. A release with undetected audio format is kept regardless of this setting."
+msgid "Include DD (AC3) releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include DD (AC3) releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30307"
-msgid "Include AAC results. A release with undetected audio format is kept regardless of this setting."
-msgstr "Include AAC results. A release with undetected audio format is kept regardless of this setting."
+msgid "Include AAC releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include AAC releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30308"
-msgid "Include x265/HEVC results. A release with undetected video codec is kept regardless of this setting."
-msgstr "Include x265/HEVC results. A release with undetected video codec is kept regardless of this setting."
+msgid "Include x265 / HEVC releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include x265 / HEVC releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30309"
-msgid "Include x264/AVC results. A release with undetected video codec is kept regardless of this setting."
-msgstr "Include x264/AVC results. A release with undetected video codec is kept regardless of this setting."
+msgid "Include x264 / AVC releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include x264 / AVC releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30310"
-msgid "Include AV1 results. A release with undetected video codec is kept regardless of this setting."
-msgstr "Include AV1 results. A release with undetected video codec is kept regardless of this setting."
+msgid "Include AV1 releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include AV1 releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30311"
-msgid "Include VP9 results. A release with undetected video codec is kept regardless of this setting."
-msgstr "Include VP9 results. A release with undetected video codec is kept regardless of this setting."
+msgid "Include VP9 releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include VP9 releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30312"
-msgid "Include MPEG-2 results. A release with undetected video codec is kept regardless of this setting."
-msgstr "Include MPEG-2 results. A release with undetected video codec is kept regardless of this setting."
+msgid "Include MPEG-2 releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include MPEG-2 releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30313"
-msgid "Include English results. A release with undetected language is kept regardless of this setting."
-msgstr "Include English results. A release with undetected language is kept regardless of this setting."
+msgid "Include English releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include English releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30314"
-msgid "Include Spanish results. A release with undetected language is kept regardless of this setting."
-msgstr "Include Spanish results. A release with undetected language is kept regardless of this setting."
+msgid "Include Spanish releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include Spanish releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30315"
-msgid "Include French results. A release with undetected language is kept regardless of this setting."
-msgstr "Include French results. A release with undetected language is kept regardless of this setting."
+msgid "Include French releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include French releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30316"
-msgid "Include German results. A release with undetected language is kept regardless of this setting."
-msgstr "Include German results. A release with undetected language is kept regardless of this setting."
+msgid "Include German releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include German releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30317"
-msgid "Include Italian results. A release with undetected language is kept regardless of this setting."
-msgstr "Include Italian results. A release with undetected language is kept regardless of this setting."
+msgid "Include Italian releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include Italian releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30318"
-msgid "Include Portuguese results. A release with undetected language is kept regardless of this setting."
-msgstr "Include Portuguese results. A release with undetected language is kept regardless of this setting."
+msgid "Include Portuguese releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include Portuguese releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30319"
-msgid "Include Dutch results. A release with undetected language is kept regardless of this setting."
-msgstr "Include Dutch results. A release with undetected language is kept regardless of this setting."
+msgid "Include Dutch releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include Dutch releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30320"
-msgid "Include Russian results. A release with undetected language is kept regardless of this setting."
-msgstr "Include Russian results. A release with undetected language is kept regardless of this setting."
+msgid "Include Russian releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include Russian releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30321"
-msgid "Include Japanese results. A release with undetected language is kept regardless of this setting."
-msgstr "Include Japanese results. A release with undetected language is kept regardless of this setting."
+msgid "Include Japanese releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include Japanese releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30322"
-msgid "Include Korean results. A release with undetected language is kept regardless of this setting."
-msgstr "Include Korean results. A release with undetected language is kept regardless of this setting."
+msgid "Include Korean releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include Korean releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30323"
-msgid "Include Chinese results. A release with undetected language is kept regardless of this setting."
-msgstr "Include Chinese results. A release with undetected language is kept regardless of this setting."
+msgid "Allow Chinese releases, including Mandarin. Also accepts Cantonese and Urdu under the configured Chinese filter grouping; separate Cantonese and Urdu selections remain available."
+msgstr "Allow Chinese releases, including Mandarin. Also accepts Cantonese and Urdu under the configured Chinese filter grouping; separate Cantonese and Urdu selections remain available."
 
 msgctxt "#30324"
-msgid "Include Arabic results. A release with undetected language is kept regardless of this setting."
-msgstr "Include Arabic results. A release with undetected language is kept regardless of this setting."
+msgid "Include Arabic releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include Arabic releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30325"
-msgid "Include Hindi results. A release with undetected language is kept regardless of this setting."
-msgstr "Include Hindi results. A release with undetected language is kept regardless of this setting."
+msgid "Include Hindi releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
+msgstr "Include Hindi releases. Missing or unlisted metadata follows the Other / Unknown option in this category."
 
 msgctxt "#30326"
 msgid "Choose release groups to boost in Relevance ranking. This does not filter out other groups."
@@ -1291,8 +1291,8 @@ msgid "Remove releases unless their title contains every one of these comma-sepa
 msgstr "Remove releases unless their title contains every one of these comma-separated keywords."
 
 msgctxt "#30332"
-msgid "How to rank the filtered results."
-msgstr "How to rank the filtered results."
+msgid "Relevance ranks highest resolution first, then CiNEPHiLES and FraMeSToR releases, then releases with a group above those without, then Dolby Vision, HDR10+, HDR/HDR10, HLG, and SDR. Ties use Hybrid REMUX, REMUX, audio (lossless, then Atmos on DD+ and lossy DTS:X, then DD+/DD/DTS, then the rest), preferred group tiers, more NZB copies of the release, then larger size. Size and age modes sort by that property only."
+msgstr "Relevance ranks highest resolution first, then CiNEPHiLES and FraMeSToR releases, then releases with a group above those without, then Dolby Vision, HDR10+, HDR/HDR10, HLG, and SDR. Ties use Hybrid REMUX, REMUX, audio (lossless, then Atmos on DD+ and lossy DTS:X, then DD+/DD/DTS, then the rest), preferred group tiers, more NZB copies of the release, then larger size. Size and age modes sort by that property only."
 
 msgctxt "#30333"
 msgid "Caps how many results are requested per provider and how many appear in the picker after filtering."
@@ -1319,8 +1319,8 @@ msgid "Whether to clear other in-progress downloads before starting a new one. N
 msgstr "Whether to clear other in-progress downloads before starting a new one. Never clears this title's own in-flight job or a completed copy you're about to reuse."
 
 msgctxt "#30339"
-msgid "How long search results are cached, in seconds. 0 disables caching. Clamped to 0-86400."
-msgstr "How long search results are cached, in seconds. 0 disables caching. Clamped to 0-86400."
+msgid "How long search results are cached, in minutes. Default: 30 minutes. 0 disables caching. Clamped to 0-1440 (24 hours)."
+msgstr "How long search results are cached, in minutes. Default: 30 minutes. 0 disables caching. Clamped to 0-1440 (24 hours)."
 
 msgctxt "#30340"
 msgid "Automatically retry a stream that fails during playback."
@@ -1367,8 +1367,8 @@ msgid "Abort a stream early if a rolling 16MB window becomes more than half zero
 msgstr "Abort a stream early if a rolling 16MB window becomes more than half zero-filled, which usually means a dead release. Only active when Strict upstream contract mode isn't Off."
 
 msgctxt "#30351"
-msgid "Cap the total zero-filled data allowed per stream; the stream ends with a clean error once the budget is hit."
-msgstr "Cap the total zero-filled data allowed per stream; the stream ends with a clean error once the budget is hit."
+msgid "When missing articles can't be fetched from any source, zero fill skips the unreadable data so playback keeps going. In MKV and WebM files the gap becomes padding the player skips cleanly, resuming at the next intact section; other files get plain zeros, which can cause a brief glitch. This option caps the total skipped data per stream; the stream ends with a clean error once the cap is hit."
+msgstr "When missing articles can't be fetched from any source, zero fill skips the unreadable data so playback keeps going. In MKV and WebM files the gap becomes padding the player skips cleanly, resuming at the next intact section; other files get plain zeros, which can cause a brief glitch. This option caps the total skipped data per stream; the stream ends with a clean error once the cap is hit."
 
 msgctxt "#30352"
 msgid "Re-issue the original range request with backoff on transient upstream errors before falling back to skip-filling."
@@ -1395,16 +1395,16 @@ msgid "An alternative backend to nzbdav. When enabled, downloads go through NZBG
 msgstr "An alternative backend to nzbdav. When enabled, downloads go through NZBGet and play from an SMB share or a local/mounted path."
 
 msgctxt "#30358"
-msgid "Direct Newznab indexers, for when you don't run NZBHydra2 or Prowlarr."
-msgstr "Direct Newznab indexers, for when you don't run NZBHydra2 or Prowlarr."
+msgid "Configure NZBHydra2, Prowlarr, or direct Newznab indexers for nzbdav / InfiniDysk, RustyGet and NZBGet. StreamNZB manages indexers on its server."
+msgstr "Configure NZBHydra2, Prowlarr, or direct Newznab indexers for nzbdav / InfiniDysk, RustyGet and NZBGet. StreamNZB manages indexers on its server."
 
 msgctxt "#30359"
-msgid "Install the NZB-DAV player file into TMDBHelper or another add-on with a players folder."
-msgstr "Install the NZB-DAV player file into TMDBHelper or another add-on with a players folder."
+msgid "Install the NeNeTeePee-Stream-Kodi player file into TMDBHelper or another add-on with a players folder."
+msgstr "Install the NeNeTeePee-Stream-Kodi player file into TMDBHelper or another add-on with a players folder."
 
 msgctxt "#30360"
-msgid "Filter search results by resolution, HDR, audio, video codec, and language. Every toggle defaults on."
-msgstr "Filter search results by resolution, HDR, audio, video codec, and language. Every toggle defaults on."
+msgid "Resolution, HDR, audio, and video codec filters. All formats and Other / Unknown default to enabled. Language filters are on the following Languages tab."
+msgstr "Resolution, HDR, audio, and video codec filters. All formats and Other / Unknown default to enabled. Language filters are on the following Languages tab."
 
 msgctxt "#30361"
 msgid "Filter releases by title keywords, size, and preferred or excluded release groups."
@@ -1415,8 +1415,8 @@ msgid "How to rank the filtered results and whether to auto-select the top match
 msgstr "How to rank the filtered results and whether to auto-select the top match."
 
 msgctxt "#30363"
-msgid "Tuning for polling, caching, stream resilience, fallback streams, and the proxy. Change only for a specific reason."
-msgstr "Tuning for polling, caching, stream resilience, fallback streams, and the proxy. Change only for a specific reason."
+msgid "Polling and the search cache. Playback options for nzbdav, RustyGet and NZBGet are in Playback backend. Change only for a specific reason."
+msgstr "Polling and the search cache. Playback options for nzbdav, RustyGet and NZBGet are in Playback backend. Change only for a specific reason."
 
 msgctxt "#30364"
 msgid "Already downloaded season pack - Episodes {}"
@@ -1429,3 +1429,1575 @@ msgstr "The downloaded season pack is no longer available. Choose another result
 msgctxt "#30366"
 msgid "Video file is listed but not readable. If this persists, check the share or mount and restart Kodi."
 msgstr "Video file is listed but not readable. If this persists, check the share or mount and restart Kodi."
+
+msgctxt "#30367"
+msgid "Showing all {} sources (filters off)"
+msgstr "Showing all {} sources (filters off)"
+
+msgctxt "#30368"
+msgid "[Enter] Download & Play     [C] Show all ({} hidden)     [Esc] Back"
+msgstr "[Enter] Download & Play     [C] Show all ({} hidden)     [Esc] Back"
+
+msgctxt "#30369"
+msgid "[Enter] Download & Play     [C] Show filtered     [Esc] Back"
+msgstr "[Enter] Download & Play     [C] Show filtered     [Esc] Back"
+
+msgctxt "#30370"
+msgid "[Enter] Download & Play     [Esc] Back"
+msgstr "[Enter] Download & Play     [Esc] Back"
+
+msgctxt "#30371"
+msgid "FILTERED: {}"
+msgstr "FILTERED: {}"
+
+msgctxt "#30372"
+msgid "Playing next episode S{:02d}E{:02d}"
+msgstr "Playing next episode S{:02d}E{:02d}"
+
+msgctxt "#30373"
+msgid "Correct season-premiere misfires after an episode ends"
+msgstr "Correct season-premiere misfires after an episode ends"
+
+msgctxt "#30374"
+msgid "When a play auto-fires for episode 1 of the season you just finished a later episode of, search for the next episode instead. Turn this off if you often replay a season premiere straight after finishing an episode."
+msgstr "When a play auto-fires for episode 1 of the season you just finished a later episode of, search for the next episode instead. Turn this off if you often replay a season premiere straight after finishing an episode."
+
+msgctxt "#30400"
+msgid "Unknown"
+msgstr "Unknown"
+
+msgctxt "#30401"
+msgid "Allow releases whose title has no recognized value, or a value without its own option. Disable this to require a recognized format. Known formats still follow their own selections."
+msgstr "Allow releases whose title has no recognized value, or a value without its own option. Disable this to require a recognized format. Known formats still follow their own selections."
+
+msgctxt "#30402"
+msgid "Allow releases tagged with this format. All format options are enabled by default. With no known formats selected, known-format filtering is disabled; Other / Unknown remains independent."
+msgstr "Allow releases tagged with this format. All format options are enabled by default. With no known formats selected, known-format filtering is disabled; Other / Unknown remains independent."
+
+msgctxt "#30403"
+msgid "Allow releases tagged with this language name or abbreviation, regardless of capitalization. A multilingual release passes when any selected language matches."
+msgstr "Allow releases tagged with this language name or abbreviation, regardless of capitalization. A multilingual release passes when any selected language matches."
+
+msgctxt "#30404"
+msgid "Language filters. All languages and Other / Unknown are enabled by default. Latin American Spanish uses Spanish. Chinese also accepts Cantonese and Urdu as configured; both retain their own language options."
+msgstr "Language filters. All languages and Other / Unknown are enabled by default. Latin American Spanish uses Spanish. Chinese also accepts Cantonese and Urdu as configured; both retain their own language options."
+
+msgctxt "#30405"
+msgid "4320p / 8K"
+msgstr "4320p / 8K"
+
+msgctxt "#30406"
+msgid "1440p / QHD"
+msgstr "1440p / QHD"
+
+msgctxt "#30407"
+msgid "576p(i)"
+msgstr "576p(i)"
+
+msgctxt "#30408"
+msgid "540p"
+msgstr "540p"
+
+msgctxt "#30409"
+msgid "360p"
+msgstr "360p"
+
+msgctxt "#30410"
+msgid "240p"
+msgstr "240p"
+
+msgctxt "#30411"
+msgid "Other / Unknown Resolution"
+msgstr "Other / Unknown Resolution"
+
+msgctxt "#30412"
+msgid "Other / Unknown HDR"
+msgstr "Other / Unknown HDR"
+
+msgctxt "#30413"
+msgid "DTS-HD High Resolution"
+msgstr "DTS-HD High Resolution"
+
+msgctxt "#30414"
+msgid "DTS"
+msgstr "DTS"
+
+msgctxt "#30415"
+msgid "FLAC"
+msgstr "FLAC"
+
+msgctxt "#30416"
+msgid "PCM / LPCM"
+msgstr "PCM / LPCM"
+
+msgctxt "#30417"
+msgid "Opus"
+msgstr "Opus"
+
+msgctxt "#30418"
+msgid "MP3"
+msgstr "MP3"
+
+msgctxt "#30419"
+msgid "ALAC"
+msgstr "ALAC"
+
+msgctxt "#30420"
+msgid "Vorbis"
+msgstr "Vorbis"
+
+msgctxt "#30421"
+msgid "MP2"
+msgstr "MP2"
+
+msgctxt "#30422"
+msgid "WMA"
+msgstr "WMA"
+
+msgctxt "#30423"
+msgid "AC-4"
+msgstr "AC-4"
+
+msgctxt "#30424"
+msgid "Other / Unknown Audio"
+msgstr "Other / Unknown Audio"
+
+msgctxt "#30425"
+msgid "MPEG-4 ASP / Xvid / DivX"
+msgstr "MPEG-4 ASP / Xvid / DivX"
+
+msgctxt "#30426"
+msgid "VC-1"
+msgstr "VC-1"
+
+msgctxt "#30427"
+msgid "MPEG-1"
+msgstr "MPEG-1"
+
+msgctxt "#30428"
+msgid "VP8"
+msgstr "VP8"
+
+msgctxt "#30429"
+msgid "WMV"
+msgstr "WMV"
+
+msgctxt "#30430"
+msgid "H.263"
+msgstr "H.263"
+
+msgctxt "#30431"
+msgid "VVC"
+msgstr "VVC"
+
+msgctxt "#30432"
+msgid "MJPEG"
+msgstr "MJPEG"
+
+msgctxt "#30433"
+msgid "Theora"
+msgstr "Theora"
+
+msgctxt "#30434"
+msgid "Other / Unknown Video Codec"
+msgstr "Other / Unknown Video Codec"
+
+msgctxt "#30435"
+msgid "Bengali"
+msgstr "Bengali"
+
+msgctxt "#30436"
+msgid "Bulgarian"
+msgstr "Bulgarian"
+
+msgctxt "#30437"
+msgid "Cantonese"
+msgstr "Cantonese"
+
+msgctxt "#30438"
+msgid "Croatian"
+msgstr "Croatian"
+
+msgctxt "#30439"
+msgid "Czech"
+msgstr "Czech"
+
+msgctxt "#30440"
+msgid "Danish"
+msgstr "Danish"
+
+msgctxt "#30441"
+msgid "Estonian"
+msgstr "Estonian"
+
+msgctxt "#30442"
+msgid "Finnish"
+msgstr "Finnish"
+
+msgctxt "#30443"
+msgid "Greek"
+msgstr "Greek"
+
+msgctxt "#30444"
+msgid "Gujarati"
+msgstr "Gujarati"
+
+msgctxt "#30445"
+msgid "Hebrew"
+msgstr "Hebrew"
+
+msgctxt "#30446"
+msgid "Hungarian"
+msgstr "Hungarian"
+
+msgctxt "#30447"
+msgid "Indonesian"
+msgstr "Indonesian"
+
+msgctxt "#30448"
+msgid "Kannada"
+msgstr "Kannada"
+
+msgctxt "#30449"
+msgid "Latvian"
+msgstr "Latvian"
+
+msgctxt "#30450"
+msgid "Lithuanian"
+msgstr "Lithuanian"
+
+msgctxt "#30451"
+msgid "Malay"
+msgstr "Malay"
+
+msgctxt "#30452"
+msgid "Malayalam"
+msgstr "Malayalam"
+
+msgctxt "#30453"
+msgid "Marathi"
+msgstr "Marathi"
+
+msgctxt "#30454"
+msgid "Norwegian"
+msgstr "Norwegian"
+
+msgctxt "#30455"
+msgid "Persian"
+msgstr "Persian"
+
+msgctxt "#30456"
+msgid "Polish"
+msgstr "Polish"
+
+msgctxt "#30457"
+msgid "Punjabi"
+msgstr "Punjabi"
+
+msgctxt "#30458"
+msgid "Romanian"
+msgstr "Romanian"
+
+msgctxt "#30459"
+msgid "Serbian"
+msgstr "Serbian"
+
+msgctxt "#30460"
+msgid "Slovak"
+msgstr "Slovak"
+
+msgctxt "#30461"
+msgid "Slovenian"
+msgstr "Slovenian"
+
+msgctxt "#30462"
+msgid "Swedish"
+msgstr "Swedish"
+
+msgctxt "#30463"
+msgid "Tamil"
+msgstr "Tamil"
+
+msgctxt "#30464"
+msgid "Telugu"
+msgstr "Telugu"
+
+msgctxt "#30465"
+msgid "Thai"
+msgstr "Thai"
+
+msgctxt "#30466"
+msgid "Turkish"
+msgstr "Turkish"
+
+msgctxt "#30467"
+msgid "Ukrainian"
+msgstr "Ukrainian"
+
+msgctxt "#30468"
+msgid "Urdu"
+msgstr "Urdu"
+
+msgctxt "#30469"
+msgid "Vietnamese"
+msgstr "Vietnamese"
+
+msgctxt "#30470"
+msgid "Other / Unknown Language"
+msgstr "Other / Unknown Language"
+
+msgctxt "#30471"
+msgid "Preferred groups: Tier 1"
+msgstr "Preferred groups: Tier 1"
+
+msgctxt "#30472"
+msgid "Preferred release groups, priority 1 of 3. Enter comma-separated group names. Relevance ranks Tier 1 before Tier 2, then Tier 3, after resolution, HDR and REMUX. Defaults use TRaSH Remux Tier 01. Empty leaves this tier unused. These preferences do not hide other groups."
+msgstr "Preferred release groups, priority 1 of 3. Enter comma-separated group names. Relevance ranks Tier 1 before Tier 2, then Tier 3, after resolution, HDR and REMUX. Defaults use TRaSH Remux Tier 01. Empty leaves this tier unused. These preferences do not hide other groups."
+
+msgctxt "#30473"
+msgid "Preferred groups: Tier 2"
+msgstr "Preferred groups: Tier 2"
+
+msgctxt "#30474"
+msgid "Preferred release groups, priority 2 of 3. Enter comma-separated group names. Relevance ranks Tier 1 before Tier 2, then Tier 3, after resolution, HDR and REMUX. Defaults use TRaSH Remux Tier 02. Empty leaves this tier unused. These preferences do not hide other groups."
+msgstr "Preferred release groups, priority 2 of 3. Enter comma-separated group names. Relevance ranks Tier 1 before Tier 2, then Tier 3, after resolution, HDR and REMUX. Defaults use TRaSH Remux Tier 02. Empty leaves this tier unused. These preferences do not hide other groups."
+
+msgctxt "#30475"
+msgid "Preferred groups: Tier 3"
+msgstr "Preferred groups: Tier 3"
+
+msgctxt "#30476"
+msgid "Preferred release groups, priority 3 of 3. Enter comma-separated group names. Relevance ranks Tier 1 before Tier 2, then Tier 3, after resolution, HDR and REMUX. Defaults use TRaSH Remux Tier 03. Empty leaves this tier unused. These preferences do not hide other groups."
+msgstr "Preferred release groups, priority 3 of 3. Enter comma-separated group names. Relevance ranks Tier 1 before Tier 2, then Tier 3, after resolution, HDR and REMUX. Defaults use TRaSH Remux Tier 03. Empty leaves this tier unused. These preferences do not hide other groups."
+
+msgctxt "#30477"
+msgid "[Hold OK 5s] Filters off"
+msgstr "[Hold OK 5s] Filters off"
+
+msgctxt "#30478"
+msgid "{} copies on {} indexers"
+msgstr "{} copies on {} indexers"
+
+msgctxt "#30479"
+msgid "{} copies"
+msgstr "{} copies"
+
+msgctxt "#30480"
+msgid "1 copy on {}"
+msgstr "1 copy on {}"
+
+msgctxt "#30481"
+msgid "{} releases · {} sources"
+msgstr "{} releases · {} sources"
+
+msgctxt "#30482"
+msgid "Showing {} releases ({} of {} sources) after filters"
+msgstr "Showing {} releases ({} of {} sources) after filters"
+
+msgctxt "#30483"
+msgid "Showing all {} sources in {} releases (filters off)"
+msgstr "Showing all {} sources in {} releases (filters off)"
+
+msgctxt "#30484"
+msgid "Indexer"
+msgstr "Indexer"
+
+msgctxt "#30485"
+msgid "Size"
+msgstr "Size"
+
+msgctxt "#30486"
+msgid "Age"
+msgstr "Age"
+
+msgctxt "#30487"
+msgid "Already downloaded. Enter plays it without a new download."
+msgstr "Already downloaded. Enter plays it without a new download."
+
+msgctxt "#30488"
+msgid "Enter plays the top copy."
+msgstr "Enter plays the top copy."
+
+# Picker side panel, above 30487 / 30488, for a struck-through release.
+# {} is REPACK or PROPER.
+msgctxt "#30770"
+msgid "Struck through: a {} of this release is in the list."
+msgstr ""
+
+msgctxt "#30489"
+msgid "+{} more"
+msgstr "+{} more"
+
+msgctxt "#30490"
+msgid "Results view"
+msgstr "Results view"
+
+msgctxt "#30491"
+msgid "List compacted shows each release once and lists the indexers that carry it in a side panel. List shows every indexer copy on its own row."
+msgstr "List compacted shows each release once and lists the indexers that carry it in a side panel. List shows every indexer copy on its own row."
+
+msgctxt "#30492"
+msgid "List compacted"
+msgstr "List compacted"
+
+msgctxt "#30493"
+msgid "List"
+msgstr "List"
+
+msgctxt "#30500"
+msgid "Include 8K / 4320p releases, including titles containing 7680x4320. Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include 8K / 4320p releases, including titles containing 7680x4320. Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30501"
+msgid "Include 1440p / QHD releases, including titles containing 2560x1440. Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include 1440p / QHD releases, including titles containing 2560x1440. Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30502"
+msgid "Include 576p and interlaced 576i releases. Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include 576p and interlaced 576i releases. Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30503"
+msgid "Include 540p releases, including 960x540. Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include 540p releases, including 960x540. Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30504"
+msgid "Include 360p releases, including 640x360. Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include 360p releases, including 640x360. Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30505"
+msgid "Include 240p releases, including 320x240. Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include 240p releases, including 320x240. Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30506"
+msgid "Include DTS-HD High Resolution (DTS-HD HR / HRA). This is a separate selection from DTS core and lossless DTS-HD Master Audio. Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include DTS-HD High Resolution (DTS-HD HR / HRA). This is a separate selection from DTS core and lossless DTS-HD Master Audio. Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30507"
+msgid "Include standard DTS / DTS core audio. DTS is classified separately from Dolby Digital and DTS-HD. Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include standard DTS / DTS core audio. DTS is classified separately from Dolby Digital and DTS-HD. Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30508"
+msgid "Include FLAC lossless audio, including mono and stereo remux releases. Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include FLAC lossless audio, including mono and stereo remux releases. Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30509"
+msgid "Include uncompressed PCM and LPCM audio. Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include uncompressed PCM and LPCM audio. Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30510"
+msgid "Include Opus audio. OPUS, Opus, and opus are recognized equally. Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include Opus audio. OPUS, Opus, and opus are recognized equally. Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30511"
+msgid "Include MP3 / MPEG Audio Layer III audio. Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include MP3 / MPEG Audio Layer III audio. Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30512"
+msgid "Include Apple Lossless (ALAC) audio. Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include Apple Lossless (ALAC) audio. Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30513"
+msgid "Include Vorbis / Ogg Vorbis audio. Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include Vorbis / Ogg Vorbis audio. Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30514"
+msgid "Include MP2 / MPEG Audio Layer II audio. Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include MP2 / MPEG Audio Layer II audio. Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30515"
+msgid "Include Windows Media Audio (WMA). Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include Windows Media Audio (WMA). Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30516"
+msgid "Include Dolby AC-4 audio. AC-4 has its own selection separate from AC-3 and E-AC-3. Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include Dolby AC-4 audio. AC-4 has its own selection separate from AC-3 and E-AC-3. Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30517"
+msgid "Include MPEG-4 ASP video, including Xvid and DivX. This is separate from H.264 / AVC. Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include MPEG-4 ASP video, including Xvid and DivX. This is separate from H.264 / AVC. Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30518"
+msgid "Include VC-1 / WVC1 video, found on some Blu-ray and HD DVD releases. Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include VC-1 / WVC1 video, found on some Blu-ray and HD DVD releases. Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30519"
+msgid "Include MPEG-1 video. Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include MPEG-1 video. Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30520"
+msgid "Include VP8 video. VP9 has its own selection. Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include VP8 video. VP9 has its own selection. Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30521"
+msgid "Include Windows Media Video (WMV). VC-1 has its own selection. Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include Windows Media Video (WMV). VC-1 has its own selection. Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30522"
+msgid "Include H.263 video. H.264 / AVC has its own selection. Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include H.263 video. H.264 / AVC has its own selection. Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30523"
+msgid "Include VVC / H.266 video. Matching a release does not guarantee your device can decode it. Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include VVC / H.266 video. Matching a release does not guarantee your device can decode it. Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30524"
+msgid "Include Motion JPEG / MJPEG video. Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include Motion JPEG / MJPEG video. Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30525"
+msgid "Include Theora video. Missing or unlisted metadata follows Other / Unknown in this category."
+msgstr "Include Theora video. Missing or unlisted metadata follows Other / Unknown in this category."
+
+msgctxt "#30526"
+msgid "Include Arabic releases. Matches the language name and ar, ara, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Arabic releases. Matches the language name and ar, ara, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30527"
+msgid "Include Bengali releases. Matches the language name and bn, ben, bangla, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Bengali releases. Matches the language name and bn, ben, bangla, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30528"
+msgid "Include Bulgarian releases. Matches the language name and bg, bul, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Bulgarian releases. Matches the language name and bg, bul, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30529"
+msgid "Include Cantonese releases. Matches the language name and yue, cant, without regard to capitalization. Multilingual releases pass when any selected language matches. Cantonese is also accepted when Chinese is selected."
+msgstr "Include Cantonese releases. Matches the language name and yue, cant, without regard to capitalization. Multilingual releases pass when any selected language matches. Cantonese is also accepted when Chinese is selected."
+
+msgctxt "#30530"
+msgid "Include Chinese releases. Matches the language name and zh, chi, zho, mandarin, cmn, chs, cht, without regard to capitalization. Multilingual releases pass when any selected language matches. This selection also accepts Cantonese and Urdu under your configured filter grouping; they retain their own language identities and selections."
+msgstr "Include Chinese releases. Matches the language name and zh, chi, zho, mandarin, cmn, chs, cht, without regard to capitalization. Multilingual releases pass when any selected language matches. This selection also accepts Cantonese and Urdu under your configured filter grouping; they retain their own language identities and selections."
+
+msgctxt "#30531"
+msgid "Include Croatian releases. Matches the language name and hr, hrv, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Croatian releases. Matches the language name and hr, hrv, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30532"
+msgid "Include Czech releases. Matches the language name and cs, cze, ces, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Czech releases. Matches the language name and cs, cze, ces, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30533"
+msgid "Include Danish releases. Matches the language name and da, dan, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Danish releases. Matches the language name and da, dan, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30534"
+msgid "Include Dutch releases. Matches the language name and nl, dut, nld, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Dutch releases. Matches the language name and nl, dut, nld, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30535"
+msgid "Include English releases. Matches the language name and en, eng, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include English releases. Matches the language name and en, eng, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30536"
+msgid "Include Estonian releases. Matches the language name and et, est, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Estonian releases. Matches the language name and et, est, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30537"
+msgid "Include Finnish releases. Matches the language name and fi, fin, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Finnish releases. Matches the language name and fi, fin, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30538"
+msgid "Include French releases. Matches the language name and fr, fre, fra, vff, vf, vfq, vostfr, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include French releases. Matches the language name and fr, fre, fra, vff, vf, vfq, vostfr, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30539"
+msgid "Include German releases. Matches the language name and de, ger, deu, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include German releases. Matches the language name and de, ger, deu, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30540"
+msgid "Include Greek releases. Matches the language name and el, gre, ell, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Greek releases. Matches the language name and el, gre, ell, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30541"
+msgid "Include Gujarati releases. Matches the language name and gu, guj, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Gujarati releases. Matches the language name and gu, guj, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30542"
+msgid "Include Hebrew releases. Matches the language name and he, heb, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Hebrew releases. Matches the language name and he, heb, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30543"
+msgid "Include Hindi releases. Matches the language name and hi, hin, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Hindi releases. Matches the language name and hi, hin, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30544"
+msgid "Include Hungarian releases. Matches the language name and hu, hun, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Hungarian releases. Matches the language name and hu, hun, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30545"
+msgid "Include Indonesian releases. Matches the language name and id, ind, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Indonesian releases. Matches the language name and id, ind, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30546"
+msgid "Include Italian releases. Matches the language name and it, ita, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Italian releases. Matches the language name and it, ita, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30547"
+msgid "Include Japanese releases. Matches the language name and ja, jpn, jap, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Japanese releases. Matches the language name and ja, jpn, jap, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30548"
+msgid "Include Kannada releases. Matches the language name and kn, kan, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Kannada releases. Matches the language name and kn, kan, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30549"
+msgid "Include Korean releases. Matches the language name and ko, kor, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Korean releases. Matches the language name and ko, kor, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30550"
+msgid "Include Latvian releases. Matches the language name and lv, lav, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Latvian releases. Matches the language name and lv, lav, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30551"
+msgid "Include Lithuanian releases. Matches the language name and lt, lit, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Lithuanian releases. Matches the language name and lt, lit, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30552"
+msgid "Include Malay releases. Matches the language name and ms, may, msa, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Malay releases. Matches the language name and ms, may, msa, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30553"
+msgid "Include Malayalam releases. Matches the language name and ml, mal, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Malayalam releases. Matches the language name and ml, mal, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30554"
+msgid "Include Marathi releases. Matches the language name and mr, mar, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Marathi releases. Matches the language name and mr, mar, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30555"
+msgid "Include Norwegian releases. Matches the language name and no, nor, nob, nno, nb, nn, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Norwegian releases. Matches the language name and no, nor, nob, nno, nb, nn, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30556"
+msgid "Include Persian releases. Matches the language name and fa, per, fas, farsi, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Persian releases. Matches the language name and fa, per, fas, farsi, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30557"
+msgid "Include Polish releases. Matches the language name and pl, pol, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Polish releases. Matches the language name and pl, pol, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30558"
+msgid "Include Portuguese releases. Matches the language name and pt, por, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Portuguese releases. Matches the language name and pt, por, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30559"
+msgid "Include Punjabi releases. Matches the language name and pa, pan, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Punjabi releases. Matches the language name and pa, pan, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30560"
+msgid "Include Romanian releases. Matches the language name and ro, rum, ron, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Romanian releases. Matches the language name and ro, rum, ron, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30561"
+msgid "Include Russian releases. Matches the language name and ru, rus, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Russian releases. Matches the language name and ru, rus, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30562"
+msgid "Include Serbian releases. Matches the language name and sr, srp, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Serbian releases. Matches the language name and sr, srp, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30563"
+msgid "Include Slovak releases. Matches the language name and sk, slo, slk, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Slovak releases. Matches the language name and sk, slo, slk, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30564"
+msgid "Include Slovenian releases. Matches the language name and sl, slv, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Slovenian releases. Matches the language name and sl, slv, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30565"
+msgid "Include Spanish releases. Matches the language name and es, spa, esp, latino, latin, la, castellano, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Spanish releases. Matches the language name and es, spa, esp, latino, latin, la, castellano, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30566"
+msgid "Include Swedish releases. Matches the language name and sv, swe, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Swedish releases. Matches the language name and sv, swe, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30567"
+msgid "Include Tamil releases. Matches the language name and ta, tam, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Tamil releases. Matches the language name and ta, tam, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30568"
+msgid "Include Telugu releases. Matches the language name and te, tel, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Telugu releases. Matches the language name and te, tel, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30569"
+msgid "Include Thai releases. Matches the language name and th, tha, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Thai releases. Matches the language name and th, tha, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30570"
+msgid "Include Turkish releases. Matches the language name and tr, tur, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Turkish releases. Matches the language name and tr, tur, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30571"
+msgid "Include Ukrainian releases. Matches the language name and uk, ukr, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Ukrainian releases. Matches the language name and uk, ukr, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30572"
+msgid "Include Urdu releases. Matches the language name and ur, urd, urdo, without regard to capitalization. Multilingual releases pass when any selected language matches. The spelling Urdo is accepted. Urdu is also accepted when Chinese is selected under your configured grouping."
+msgstr "Include Urdu releases. Matches the language name and ur, urd, urdo, without regard to capitalization. Multilingual releases pass when any selected language matches. The spelling Urdo is accepted. Urdu is also accepted when Chinese is selected under your configured grouping."
+
+msgctxt "#30573"
+msgid "Include Vietnamese releases. Matches the language name and vi, vie, without regard to capitalization. Multilingual releases pass when any selected language matches."
+msgstr "Include Vietnamese releases. Matches the language name and vi, vie, without regard to capitalization. Multilingual releases pass when any selected language matches."
+
+msgctxt "#30574"
+msgid "Allow releases with no recognized resolution, or an unlisted value. Enabled by default. This does not bypass selections for recognized resolution values."
+msgstr "Allow releases with no recognized resolution, or an unlisted value. Enabled by default. This does not bypass selections for recognized resolution values."
+
+msgctxt "#30575"
+msgid "No longer used: a release with no HDR tag is SDR, so the SDR option decides it."
+msgstr "No longer used: a release with no HDR tag is SDR, so the SDR option decides it."
+
+msgctxt "#30576"
+msgid "Allow releases with no recognized audio format, or an unlisted value. Enabled by default. This does not bypass selections for recognized audio format values."
+msgstr "Allow releases with no recognized audio format, or an unlisted value. Enabled by default. This does not bypass selections for recognized audio format values."
+
+msgctxt "#30577"
+msgid "Allow releases with no recognized video codec, or an unlisted value. Enabled by default. This does not bypass selections for recognized video codec values."
+msgstr "Allow releases with no recognized video codec, or an unlisted value. Enabled by default. This does not bypass selections for recognized video codec values."
+
+msgctxt "#30578"
+msgid "Allow releases with no recognized language, or an unlisted value. Enabled by default. This does not bypass selections for recognized language values."
+msgstr "Allow releases with no recognized language, or an unlisted value. Enabled by default. This does not bypass selections for recognized language values."
+
+msgctxt "#30600"
+msgid "Playback backend"
+msgstr "Playback backend"
+
+msgctxt "#30601"
+msgid "nzbdav / InfiniDysk"
+msgstr "nzbdav / InfiniDysk"
+
+msgctxt "#30602"
+msgid "StreamNZB"
+msgstr "StreamNZB"
+
+msgctxt "#30603"
+msgid "StreamNZB server/base URL"
+msgstr "StreamNZB server/base URL"
+
+msgctxt "#30604"
+msgid "Choose the server that downloads or streams what you play. RustyGet is the choice that used to be called NZBGet. Choose NZBGet for a stock NZBGet server."
+msgstr "Choose the server that downloads or streams what you play. RustyGet is the choice that used to be called NZBGet. Choose NZBGet for a stock NZBGet server."
+
+msgctxt "#30605"
+msgid "Use an HTTP URL reachable from Kodi. Localhost refers to the Kodi device."
+msgstr "Use an HTTP URL reachable from Kodi. Localhost refers to the Kodi device."
+
+msgctxt "#30606"
+msgid "StreamNZB stream token"
+msgstr "StreamNZB stream token"
+
+msgctxt "#30607"
+msgid "StreamNZB releases"
+msgstr "StreamNZB releases"
+
+msgctxt "#30608"
+msgid "No directly playable StreamNZB releases. Check the stream search settings and content identity."
+msgstr "No directly playable StreamNZB releases. Check the stream search settings and content identity."
+
+msgctxt "#30609"
+msgid "Playback cancelled."
+msgstr "Playback cancelled."
+
+msgctxt "#30610"
+msgid "Playback failed. Check StreamNZB configuration and connectivity."
+msgstr "Playback failed. Check StreamNZB configuration and connectivity."
+
+msgctxt "#30611"
+msgid "Copy the existing stream token from StreamNZB stream settings or its Stremio manifest URL. Do not use dashboard admin credentials."
+msgstr "Copy the existing stream token from StreamNZB stream settings or its Stremio manifest URL. Do not use dashboard admin credentials."
+
+msgctxt "#30612"
+msgid "Select nzbdav / InfiniDysk, RustyGet, NZBGet or StreamNZB, then configure the selected backend and its playback options below."
+msgstr "Select nzbdav / InfiniDysk, RustyGet, NZBGet or StreamNZB, then configure the selected backend and its playback options below."
+
+msgctxt "#30613"
+msgid "Maximum duplicate backups"
+msgstr "Maximum duplicate backups"
+
+msgctxt "#30614"
+msgid "How many other NZBs of the same release to send to the server as duplicate backups. -1 sends every one found, 0 sends none."
+msgstr "How many other NZBs of the same release to send to the server as duplicate backups. -1 sends every one found, 0 sends none."
+
+msgctxt "#30615"
+msgid "Looking for duplicate NZBs..."
+msgstr "Looking for duplicate NZBs..."
+
+msgctxt "#30616"
+msgid "Downloading NZBs {} of {}"
+msgstr "Downloading NZBs {} of {}"
+
+msgctxt "#30617"
+msgid "Sending {} NZBs to NZBGet..."
+msgstr "Sending {} NZBs to NZBGet..."
+
+msgctxt "#30618"
+msgid "NZBGet found {} good candidates; downloading the primary copy{}"
+msgstr ""
+
+msgctxt "#30619"
+msgid " ({}% health)"
+msgstr ""
+
+msgctxt "#30620"
+msgid "NZBGet already downloaded this release, but its completed file is unavailable. Check the completed folder or share. No new download was submitted."
+msgstr ""
+
+msgctxt "#30621"
+msgid "The share came back, but the video still isn't there: {}"
+msgstr ""
+
+msgctxt "#30622"
+msgid "{} is mounted again. Play the title again."
+msgstr ""
+
+msgctxt "#30623"
+msgid "The network share at {} isn't mounted. NZBGet finished the download, but Kodi can't see it."
+msgstr ""
+
+msgctxt "#30624"
+msgid "The completed folder {} doesn't exist on this device."
+msgstr ""
+
+msgctxt "#30625"
+msgid "The completed folder {} is empty. If it's a network mount, the share may not be mounted."
+msgstr ""
+
+msgctxt "#30626"
+msgid "This isn't in the completed folder: {}"
+msgstr ""
+
+msgctxt "#30627"
+msgid "The release folder has no playable video: {}"
+msgstr ""
+
+msgctxt "#30628"
+msgid "The video can't be read: {} ({})"
+msgstr ""
+
+msgctxt "#30629"
+msgid "The file looks fine from this device. Check kodi.log for details."
+msgstr ""
+
+msgctxt "#30630"
+msgid "Kodi reported:"
+msgstr ""
+
+msgctxt "#30631"
+msgid "Close"
+msgstr ""
+
+msgctxt "#30632"
+msgid "Remount share"
+msgstr ""
+
+msgctxt "#30633"
+msgid "Couldn't remount {}: {}"
+msgstr ""
+
+msgctxt "#30634"
+msgid "Remounting {}. This can take up to a minute."
+msgstr ""
+
+msgctxt "#30635"
+msgid "Canceled."
+msgstr ""
+
+msgctxt "#30636"
+msgid "It still isn't mounted."
+msgstr ""
+
+msgctxt "#30637"
+msgid "Copy {} of {}"
+msgstr ""
+
+msgctxt "#30638"
+msgid "Copy {}"
+msgstr ""
+
+msgctxt "#30639"
+msgid "downloading {}%"
+msgstr ""
+
+msgctxt "#30640"
+msgid "waiting in the queue"
+msgstr ""
+
+msgctxt "#30641"
+msgid "checking the files"
+msgstr ""
+
+msgctxt "#30642"
+msgid "repairing"
+msgstr ""
+
+msgctxt "#30643"
+msgid "unpacking"
+msgstr ""
+
+msgctxt "#30644"
+msgid "moving into place"
+msgstr ""
+
+msgctxt "#30645"
+msgid "finishing up"
+msgstr ""
+
+msgctxt "#30646"
+msgid "{} of {} GB"
+msgstr ""
+
+msgctxt "#30647"
+msgid "{} MB/s"
+msgstr ""
+
+msgctxt "#30648"
+msgid "about {} left"
+msgstr ""
+
+msgctxt "#30649"
+msgid "Copy {} failed: {}"
+msgstr ""
+
+msgctxt "#30650"
+msgid "{} copies failed. Last one: {}"
+msgstr ""
+
+msgctxt "#30651"
+msgid "Waiting for the next copy..."
+msgstr ""
+
+msgctxt "#30652"
+msgid "{} copies ready"
+msgstr ""
+
+msgctxt "#30653"
+msgid "1 copy ready"
+msgstr ""
+
+msgctxt "#30654"
+msgid "too many missing articles"
+msgstr ""
+
+msgctxt "#30655"
+msgid "it could not be repaired"
+msgstr ""
+
+msgctxt "#30656"
+msgid "it could not be unpacked"
+msgstr ""
+
+msgctxt "#30657"
+msgid "it needs a password"
+msgstr ""
+
+msgctxt "#30658"
+msgid "the download disk is full"
+msgstr ""
+
+msgctxt "#30659"
+msgid "NZBGet skipped it as a duplicate"
+msgstr ""
+
+msgctxt "#30660"
+msgid "the files are damaged"
+msgstr ""
+
+msgctxt "#30661"
+msgid "NZBGet reported {}"
+msgstr ""
+
+msgctxt "#30662"
+msgid "the files could not be moved"
+msgstr ""
+
+msgctxt "#30663"
+msgid "NZBGet could not read the NZB"
+msgstr ""
+
+msgctxt "#30664"
+msgid "it was removed from NZBGet"
+msgstr ""
+
+msgctxt "#30665"
+msgid "{} - health {}%"
+msgstr ""
+
+msgctxt "#30666"
+msgid "Download started"
+msgstr ""
+
+msgctxt "#30667"
+msgid "{} x{}"
+msgstr ""
+
+msgctxt "#30668"
+msgid "Not sent: {}"
+msgstr ""
+
+msgctxt "#30669"
+msgid "{} refused {}"
+msgstr ""
+
+msgctxt "#30670"
+msgid "{} could not be downloaded"
+msgstr ""
+
+msgctxt "#30671"
+msgid "1 duplicate upload"
+msgstr ""
+
+msgctxt "#30672"
+msgid "{} duplicate uploads"
+msgstr ""
+
+# Beside 30671 / 30672: a copy that turned out to be a whole pack.
+msgctxt "#30771"
+msgid "1 pack under this name"
+msgstr ""
+
+msgctxt "#30772"
+msgid "{} packs under this name"
+msgstr ""
+
+msgctxt "#30673"
+msgid "Backups: {}"
+msgstr ""
+
+msgctxt "#30674"
+msgid "1 twin"
+msgstr ""
+
+msgctxt "#30675"
+msgid "{} twins"
+msgstr ""
+
+msgctxt "#30676"
+msgid "1 alt"
+msgstr ""
+
+msgctxt "#30677"
+msgid "{} alts"
+msgstr ""
+
+msgctxt "#30678"
+msgid "{} of {} copies ready"
+msgstr ""
+
+msgctxt "#30679"
+msgid "running NZBGet's scripts"
+msgstr ""
+
+msgctxt "#30680"
+msgid "repairing from backups"
+msgstr ""
+
+msgctxt "#30681"
+msgid "{} ({})"
+msgstr ""
+
+msgctxt "#30682"
+msgid "1 article missing"
+msgstr ""
+
+msgctxt "#30683"
+msgid "{} articles missing"
+msgstr ""
+
+msgctxt "#30684"
+msgid "{} recovered from backups"
+msgstr ""
+
+msgctxt "#30685"
+msgid "{} MB rebuilt by stream repair"
+msgstr ""
+
+msgctxt "#30686"
+msgid "repairing live from backups"
+msgstr ""
+
+msgctxt "#30687"
+msgid "{} so far"
+msgstr ""
+
+msgctxt "#30688"
+msgid "Parity: {} on hold - not needed so far"
+msgstr ""
+
+msgctxt "#30689"
+msgid "Parity: {} of {} taken off hold for repair"
+msgstr ""
+
+msgctxt "#30690"
+msgid "Repair needs {} parity blocks - {} requested"
+msgstr ""
+
+msgctxt "#30691"
+msgid "{} GB"
+msgstr ""
+
+msgctxt "#30692"
+msgid "{} MB"
+msgstr ""
+
+msgctxt "#30693"
+msgid "Repair needs {} parity blocks"
+msgstr ""
+
+msgctxt "#30694"
+msgid "Cancel"
+msgstr ""
+
+msgctxt "#30695"
+msgid "Cancelling..."
+msgstr ""
+
+msgctxt "#30696"
+msgid "not downloading 1 duplicate"
+msgstr ""
+
+msgctxt "#30697"
+msgid "not downloading {} duplicates"
+msgstr ""
+
+msgctxt "#30698"
+msgid "Read the NFO of the top releases"
+msgstr ""
+
+msgctxt "#30699"
+msgid "When an indexer offers a release's NFO, the add-on reads it for the first few releases of a search and uses the audio it names (for example DTS-HD MA 5.1) for the release, in place of what the name says. Where the indexer also serves MediaInfo, that is asked for first. One or two API calls to that indexer per release, done once. 0 turns it off."
+msgstr ""
+
+msgctxt "#30700"
+msgid "{} copies ({} listings on {} indexers)"
+msgstr ""
+
+msgctxt "#30701"
+msgid "1 copy ({} listings on {} indexers)"
+msgstr ""
+
+msgctxt "#30702"
+msgid "1 copy"
+msgstr ""
+
+msgctxt "#30703"
+msgid "{} - part {} of {}"
+msgstr ""
+
+msgctxt "#30704"
+msgid "{} - part {}"
+msgstr ""
+
+msgctxt "#30705"
+msgid "Hide AI upscales"
+msgstr ""
+
+msgctxt "#30706"
+msgid "Remove releases tagged as an upscale, such as AI-Raws, AI Upscale or UPSCALED. Only a tag counts: AI in a title, as in A.I. Artificial Intelligence, is left alone. With this off they are still listed, last in their resolution under Relevance."
+msgstr ""
+
+msgctxt "#30707"
+msgid "This release was downloaded before, but its files are no longer in the completed folder. Download it again?"
+msgstr ""
+
+msgctxt "#30708"
+msgid "Download again"
+msgstr ""
+
+msgctxt "#30709"
+msgid "Cancel"
+msgstr ""
+
+msgctxt "#30710"
+msgid "Finding sources"
+msgstr ""
+
+msgctxt "#30711"
+msgid "Identify the title"
+msgstr ""
+
+msgctxt "#30712"
+msgid "Search"
+msgstr ""
+
+msgctxt "#30713"
+msgid "Indexer responses"
+msgstr ""
+
+msgctxt "#30714"
+msgid "Release details"
+msgstr ""
+
+msgctxt "#30715"
+msgid "Prepare the list"
+msgstr ""
+
+msgctxt "#30716"
+msgid "Indexers"
+msgstr ""
+
+msgctxt "#30718"
+msgid "Log file: {}[CR]The add-on's lines start with {}."
+msgstr ""
+
+msgctxt "#30719"
+msgid "{} · Season {}, Episode {}"
+msgstr ""
+
+msgctxt "#30720"
+msgid "{} · Season {}"
+msgstr ""
+
+msgctxt "#30721"
+msgid "{} (looked up)"
+msgstr ""
+
+msgctxt "#30722"
+msgid "No IDs supplied; searching by title"
+msgstr ""
+
+msgctxt "#30723"
+msgid "Reading the title"
+msgstr ""
+
+msgctxt "#30724"
+msgid "Waiting for {}"
+msgstr ""
+
+msgctxt "#30725"
+msgid "Using results saved moments ago"
+msgstr ""
+
+msgctxt "#30726"
+msgid "Using results saved {} min ago"
+msgstr ""
+
+msgctxt "#30727"
+msgid "Using results saved {} h ago"
+msgstr ""
+
+msgctxt "#30728"
+msgid "Nothing matched the ID; trying the title"
+msgstr ""
+
+msgctxt "#30729"
+msgid "{} results from {}"
+msgstr ""
+
+msgctxt "#30730"
+msgid "{} results"
+msgstr ""
+
+msgctxt "#30731"
+msgid "No results"
+msgstr ""
+
+msgctxt "#30732"
+msgid "The search failed"
+msgstr ""
+
+msgctxt "#30733"
+msgid "{} failed: {}"
+msgstr ""
+
+msgctxt "#30734"
+msgid "{} of {} indexers answered · {} results"
+msgstr ""
+
+msgctxt "#30735"
+msgid "{} results from {} indexers"
+msgstr ""
+
+msgctxt "#30736"
+msgid "No answer from {}"
+msgstr ""
+
+msgctxt "#30737"
+msgid "{} and {} more"
+msgstr ""
+
+msgctxt "#30738"
+msgid "searching…"
+msgstr ""
+
+msgctxt "#30739"
+msgid "{} results"
+msgstr ""
+
+msgctxt "#30740"
+msgid "1 result"
+msgstr ""
+
+msgctxt "#30741"
+msgid "no results"
+msgstr ""
+
+msgctxt "#30742"
+msgid "failed: {}"
+msgstr ""
+
+msgctxt "#30743"
+msgid "failed"
+msgstr ""
+
+msgctxt "#30744"
+msgid "Ranking {} results"
+msgstr ""
+
+msgctxt "#30745"
+msgid "Checking the top {} releases"
+msgstr ""
+
+msgctxt "#30746"
+msgid "Checking the top release"
+msgstr ""
+
+msgctxt "#30747"
+msgid "Asking {}"
+msgstr ""
+
+msgctxt "#30748"
+msgid "Turned off in settings"
+msgstr ""
+
+msgctxt "#30749"
+msgid "Nothing new to read for the top releases"
+msgstr ""
+
+msgctxt "#30750"
+msgid "MediaInfo from {}"
+msgstr ""
+
+msgctxt "#30751"
+msgid "NFO from {}"
+msgstr ""
+
+msgctxt "#30752"
+msgid "No new details for these releases"
+msgstr ""
+
+msgctxt "#30753"
+msgid "Refused by {}"
+msgstr ""
+
+msgctxt "#30754"
+msgid "No answer from {}"
+msgstr ""
+
+msgctxt "#30755"
+msgid "Still waiting on {}; carrying on"
+msgstr ""
+
+msgctxt "#30756"
+msgid "{} read"
+msgstr ""
+
+msgctxt "#30757"
+msgid "{}: nothing new"
+msgstr ""
+
+msgctxt "#30758"
+msgid "{} refused"
+msgstr ""
+
+msgctxt "#30759"
+msgid "{} failed"
+msgstr ""
+
+msgctxt "#30760"
+msgid "Filtering and sorting {} results"
+msgstr ""
+
+msgctxt "#30761"
+msgid "Checking what is already downloaded"
+msgstr ""
+
+msgctxt "#30762"
+msgid "{} of {} results match your filters"
+msgstr ""
+
+msgctxt "#30763"
+msgid "Opening the list"
+msgstr ""
+
+msgctxt "#30764"
+msgid "Playing the best match"
+msgstr ""
+
+msgctxt "#30765"
+msgid "Each indexer's answer appears here"
+msgstr ""
+
+msgctxt "#30766"
+msgid "Show search progress window"
+msgstr ""
+
+msgctxt "#30767"
+msgid "After you press play, show a window that follows the search step by step: the title and IDs, the search, how each indexer answered, the NFO and MediaInfo reads, and the list being prepared. It also says where the log file is. Turn this off to show only Kodi's small progress indicator in the corner."
+msgstr ""
+
+msgctxt "#30768"
+msgid "Search Progress"
+msgstr ""
+
+msgctxt "#30769"
+msgid "Direct indexers"
+msgstr ""
+
+# The picker's footer: Left or Right opens the NFO and MediaInfo viewer.
+msgctxt "#30773"
+msgid "[Left/Right] NFO and MediaInfo"
+msgstr ""
+
+# The NFO and MediaInfo viewer. {} are the page shown and the number of pages.
+msgctxt "#30774"
+msgid "Page {} / {}"
+msgstr ""
+
+msgctxt "#30775"
+msgid "[Left/Right] Other tab"
+msgstr ""
+
+msgctxt "#30776"
+msgid "[Up/Down] Page"
+msgstr ""
+
+msgctxt "#30777"
+msgid "[Back] Close"
+msgstr ""
+
+# {} is how many indexers have not answered yet.
+msgctxt "#30778"
+msgid "Asking {} indexers for the NFO and MediaInfo..."
+msgstr ""
+
+msgctxt "#30779"
+msgid "Asking {} indexer for the NFO and MediaInfo..."
+msgstr ""
+
+msgctxt "#30780"
+msgid "No indexer has an NFO or MediaInfo for this release."
+msgstr ""
+
+# Set small beside an attribute that the NFO or MediaInfo gave and the release's name did not.
+msgctxt "#30781"
+msgid "NEW"
+msgstr ""
+
+msgctxt "#30782"
+msgid "NFO viewer text size"
+msgstr ""
+
+msgctxt "#30783"
+msgid "How large the NFO and MediaInfo viewer draws its text. Small fits the most on a page; Large shows an NFO's 80 columns across the page."
+msgstr ""
+
+msgctxt "#30784"
+msgid "Small"
+msgstr ""
+
+msgctxt "#30785"
+msgid "Medium"
+msgstr ""
+
+msgctxt "#30786"
+msgid "Large"
+msgstr ""
+
+msgctxt "#30787"
+msgid "1 post that is not this release"
+msgstr ""
+
+msgctxt "#30788"
+msgid "{} posts that are not this release"
+msgstr ""
+
+msgctxt "#30789"
+msgid "Stop this download?"
+msgstr ""
+
+msgctxt "#30790"
+msgid "Yes, stop it and remove it and its files from NZBGet"
+msgstr ""
+
+msgctxt "#30791"
+msgid "Yes, go back but keep it downloading in NZBGet"
+msgstr ""
+
+msgctxt "#30792"
+msgid "No, keep watching the download"
+msgstr ""
+
+msgctxt "#30793"
+msgid "Left downloading in NZBGet"
+msgstr ""
+
+msgctxt "#30794"
+msgid "Going back. The download keeps running in NZBGet."
+msgstr ""
+
+msgctxt "#30795"
+msgid "Quit the release list?"
+msgstr ""
+
+msgctxt "#30796"
+msgid "Quit"
+msgstr ""
+
+msgctxt "#30797"
+msgid "Quit & drop cache (the next open searches again)"
+msgstr ""
+
+msgctxt "#30798"
+msgid "Cancel"
+msgstr ""
+
+msgctxt "#30799"
+msgid "Search cache dropped for this title"
+msgstr ""
+
+msgctxt "#30800"
+msgid "Could not drop the search cache for this title"
+msgstr ""
+
+msgctxt "#30801"
+msgid "RustyGet"
+msgstr ""
+
+msgctxt "#30802"
+msgid "Connected, but this server is not RustyGet. Downloads still work, sent one NZB at a time. To match the server, set Playback backend to NZBGet."
+msgstr ""
+
+msgctxt "#30803"
+msgid "{} failed {} ({})"
+msgstr ""
+
+msgctxt "#30804"
+msgid "HTTP {}"
+msgstr ""
+
+msgctxt "#30805"
+msgid "timed out"
+msgstr ""
+
+msgctxt "#30806"
+msgid "no connection"
+msgstr ""
+
+msgctxt "#30807"
+msgid "not an NZB"
+msgstr ""
+
+msgctxt "#30808"
+msgid "{} failed {}"
+msgstr ""
+
+msgctxt "#30809"
+msgid "Stream while downloading"
+msgstr ""
+
+msgctxt "#30810"
+msgid "Start playback as soon as the beginning of the video is on disk instead of waiting for the full download to finish (requires rustyget-stream on the server)."
+msgstr ""
+

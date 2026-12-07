@@ -48,7 +48,10 @@ def _record_download_soft(title, download_pubdate, download_size):
         _resolver.record_download(title, download_pubdate, download_size)
     except Exception as error:  # pylint: disable=broad-except
         _resolver.xbmc.log(
-            "NZB-DAV: download-ledger record failed (non-fatal): {}".format(error),
+            (
+                "NeNeTeePee-Stream-Kodi: download-ledger record failed "
+                "(non-fatal): {}"
+            ).format(error),
             _resolver.xbmc.LOGDEBUG,
         )
 
@@ -81,6 +84,59 @@ def _wait_between_polls(monitor, wait_seconds, nzo_id, settings_getter):
     return _resolver._POLL_CONTINUE
 
 
+def _poll_observation_unavailable(job_status, history, webdav_error):
+    """Return whether every backend observation failed for this poll."""
+    return (
+        job_status is None
+        and history is None
+        and webdav_error in ("server_error", "connection_error")
+    )
+
+
+def _surface_poll_observation_timeout(nzo_id, settings_getter):
+    """Surface a bounded backend-observation failure without cancelling the job."""
+    message = _resolver._string(_resolver._ERROR_MESSAGES["connection_error"])
+    _resolver.xbmc.log(
+        "NZB-DAV: Backend state remained unavailable for {}s; "
+        "stopping local poll for nzo_id={} without cancelling the remote "
+        "job".format(_resolver._POLL_OBSERVABILITY_TIMEOUT_SECONDS, nzo_id),
+        _resolver.xbmc.LOGERROR,
+    )
+    if settings_getter is None:
+        _resolver.xbmcgui.Dialog().ok(_resolver._addon_name(), message)
+    else:
+        _resolver._notify(_resolver._addon_name(), message, 5000)
+
+
+def _advance_observation_outage(
+    started, elapsed, job_status, history, webdav_error, nzo_id, settings_getter
+):
+    """Advance or reset the bounded total-observation outage."""
+    if not _poll_observation_unavailable(job_status, history, webdav_error):
+        return -1.0, False
+    if started < 0:
+        started = elapsed
+    if elapsed - started < _resolver._POLL_OBSERVABILITY_TIMEOUT_SECONDS:
+        return started, False
+    _surface_poll_observation_timeout(nzo_id, settings_getter)
+    return started, True
+
+
+def _poll_history_kwargs(poll_ctx, monitor):
+    """Build history-resolution options for one poll."""
+    kwargs = {
+        "monitor": monitor,
+        "settings_getter": poll_ctx.settings_getter,
+        "modal_failures": poll_ctx.settings_getter is None,
+        "download_size": poll_ctx.download_size,
+    }
+    if poll_ctx.episode_context is not None:
+        kwargs["episode_context"] = poll_ctx.episode_context
+    elif poll_ctx.requested_episode is not None:
+        kwargs["requested_episode"] = poll_ctx.requested_episode
+    return kwargs
+
+
 def _notify_primary_submitted(on_primary_submitted, nzo_id):
     """Fire the primary-submitted callback, never letting it break the poll loop."""
     if on_primary_submitted is None:
@@ -89,7 +145,9 @@ def _notify_primary_submitted(on_primary_submitted, nzo_id):
         on_primary_submitted(nzo_id)
     except Exception as error:  # pylint: disable=broad-except
         _resolver.xbmc.log(
-            "NZB-DAV: Fallback submit worker start failed: {}".format(error),
+            ("NeNeTeePee-Stream-Kodi: Fallback submit worker start failed: {}").format(
+                error
+            ),
             _resolver.xbmc.LOGWARNING,
         )
 
@@ -97,7 +155,8 @@ def _notify_primary_submitted(on_primary_submitted, nzo_id):
 def _cancel_job_on_shutdown(nzo_id, settings_getter):
     """Cancel the job on Kodi shutdown, matching the settings-getter contract."""
     _resolver.xbmc.log(
-        "NZB-DAV: Kodi shutdown detected, aborting resolve", _resolver.xbmc.LOGINFO
+        ("NeNeTeePee-Stream-Kodi: Kodi shutdown detected, aborting resolve"),
+        _resolver.xbmc.LOGINFO,
     )
     if settings_getter is None:
         _resolver.cancel_job(nzo_id)
@@ -138,7 +197,7 @@ def _poll_until_ready(
     poll_ctx = poll_ctx or PollContext()
     # Completed rows the body probe rejects (Completed but mid-file body
     # unavailable) are collected here so neither the submit/adoption path nor
-    # the poll-loop by-name fallback re-adopts the very row we just rejected
+    # the poll-loop by-name fallback re-adopts the very row just rejected
     # and bypasses the intended re-download. The caller may pass a shared set
     # so a picker-probe rejection (recorded before this call) is honored too.
     if poll_ctx.rejected_completed_ids is None:
@@ -169,15 +228,16 @@ def _poll_until_ready(
         return None, None
 
     _resolver.xbmc.log(
-        "NZB-DAV: NZB submitted, nzo_id={}, polling every {}s (timeout={}s)".format(
-            nzo_id, poll_interval, download_timeout
-        ),
+        (
+            "NeNeTeePee-Stream-Kodi: NZB submitted, nzo_id={}, "
+            "polling every {}s (timeout={}s)"
+        ).format(nzo_id, poll_interval, download_timeout),
         _resolver.xbmc.LOGINFO,
     )
-    # Monotonic clock for elapsed-time tracking — wall-clock NTP jumps
-    # would otherwise either prematurely abort the poll loop (backward
+    # Monotonic clock for elapsed-time tracking—wall-clock NTP jumps
+    # would otherwise either prematurely end the poll loop (backward
     # jump) or stretch the configured download_timeout indefinitely
-    # (forward jump). Initial submit timestamp stays on time.time() above
+    # (forward jump). Initial submit timestamp stays on time.time() earlier on
     # since it's logged for human consumption, not arithmetic.
     start_time = _resolver.time.monotonic()
     last_status = None
@@ -185,18 +245,20 @@ def _poll_until_ready(
     no_video_retries = 0
     max_no_video_retries = 5
     near_complete_fast_repolls = 0
+    observation_error_started = -1.0
 
     def _mark_dead(nzo):
         if poll_ctx.dead is not None:
             poll_ctx.dead.add(nzb_url=nzb_url, nzo_id=nzo)
 
-    def _run_one_poll():
+    def _run_one_poll(elapsed):
         """Run one poll iteration.
 
         Returns the ``(stream_url, stream_headers)`` tuple to return from
         ``_poll_until_ready``, or ``_POLL_CONTINUE`` to keep looping.
         """
         nonlocal last_status, no_video_retries, near_complete_fast_repolls
+        nonlocal observation_error_started
         job_status, history, webdav_error = _resolver._poll_once(
             nzo_id,
             title,
@@ -213,16 +275,7 @@ def _poll_until_ready(
             _mark_dead_on_terminal_job_status(job_status, nzo_id, _mark_dead)
             return None, None
 
-        history_kwargs = {
-            "monitor": monitor,
-            "settings_getter": poll_ctx.settings_getter,
-            "modal_failures": poll_ctx.settings_getter is None,
-            "download_size": poll_ctx.download_size,
-        }
-        if poll_ctx.episode_context is not None:
-            history_kwargs["episode_context"] = poll_ctx.episode_context
-        elif poll_ctx.requested_episode is not None:
-            history_kwargs["requested_episode"] = poll_ctx.requested_episode
+        history_kwargs = _poll_history_kwargs(poll_ctx, monitor)
         should_stop, stream_url, stream_headers, no_video_retries = (
             _resolver._handle_history_result(
                 history, title, no_video_retries, max_no_video_retries, **history_kwargs
@@ -237,12 +290,24 @@ def _poll_until_ready(
             _mark_dead_on_failed_history(history, nzo_id, _mark_dead)
             return None, None
 
+        observation_error_started, observation_timed_out = _advance_observation_outage(
+            observation_error_started,
+            elapsed,
+            job_status,
+            history,
+            webdav_error,
+            nzo_id,
+            poll_ctx.settings_getter,
+        )
+        if observation_timed_out:
+            return None, None
+
         if _resolver._handle_webdav_error(nzo_id, webdav_error):
             # Deliberately NOT calling cancel_job here. The WebDAV auth
             # failure is an addon-side observation problem (the addon
             # can't read the file the job produced), not a job-side
             # problem. The job is presumably running fine on nzbdav and
-            # cancelling it would be destructive — the user's nzbdav UI
+            # cancelling it would be destructive—the user's nzbdav UI
             # would show a vanished download for no apparent reason.
             return None, None
 
@@ -260,6 +325,6 @@ def _poll_until_ready(
             iteration, elapsed, download_timeout, dialog, nzo_id, title
         ):
             return None, None
-        result = _run_one_poll()
+        result = _run_one_poll(elapsed)
         if result is not _resolver._POLL_CONTINUE:
             return result

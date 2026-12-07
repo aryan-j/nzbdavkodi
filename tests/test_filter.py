@@ -5,10 +5,12 @@ import ast
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from resources.lib.filter import (
     _has_filter_metadata_shape,
     _sort_results,
     filter_results,
+    first_rejecting_filter,
     matches_filters,
     parse_title_metadata,
 )
@@ -58,6 +60,36 @@ def test_filter_uses_module_scope_kodi_imports():
 # --- parse_title_metadata with real PTT (not mocked) ---
 
 
+@pytest.mark.parametrize(
+    "tags,expected",
+    [
+        ("DDP2.0.Atmos", ["Atmos", "DD+"]),
+        ("DD+2.0.FLAC", ["DD+", "FLAC"]),
+        ("DD Plus.FLAC", ["DD+", "FLAC"]),
+        ("DD2+.FLAC", ["DD+", "FLAC"]),
+        ("qAAC.FLAC", ["AAC", "FLAC"]),
+        ("AACx2.FLAC", ["AAC", "FLAC"]),
+        ("AC3x2.FLAC", ["DD", "FLAC"]),
+        ("EAC3x2.AC3", ["DD+", "DD"]),
+        ("DolbyD.FLAC", ["DD", "FLAC"]),
+        ("FLAC2.0x2.AAC", ["AAC", "FLAC"]),
+        ("DTS-HD.HRA", ["DTS-HD HR"]),
+        ("DTS-HD.HRA.FLAC", ["DTS-HD HR", "FLAC"]),
+        ("TRUE.FLAC", ["FLAC", "TrueHD"]),
+        ("DTS-HD.AAC", ["AAC", "DTS"]),
+        ("Clean.Audio.FLAC", ["FLAC", "HQ Clean Audio"]),
+    ],
+)
+def test_audio_aliases_survive_supplemental_format_detection(tags, expected):
+    title = "Example.Movie.2024.1080p.{}.x264-GROUP".format(tags)
+    meta = parse_title_metadata(title)
+    assert meta["audio"] == expected
+    settings = _all_pass_settings()
+    for audio in expected:
+        settings["audio"] = [audio]
+        assert matches_filters(_make_result(title), meta, settings)
+
+
 def test_parse_title_metadata_movie():
     meta = parse_title_metadata(
         "The.Matrix.1999.2160p.BluRay.REMUX.HEVC.DTS-HD.MA.7.1-GROUP"
@@ -98,6 +130,69 @@ def test_parse_title_metadata_720p_web():
     assert meta["resolution"] == "720p"
 
 
+def test_parse_title_metadata_dotted_h264_maps_to_avc_label():
+    """PTT emits lowercase dotted codecs ("h.264"); the canonical label
+    must still come out, or an enabled AVC filter drops every release
+    titled "H.264" (hit live: byte-identical NF WEB-DL reposts vanished
+    from the fallback pool while an "AVC"-titled sibling passed)."""
+    meta = parse_title_metadata(
+        "The.Good.the.Bad.and.the.Ugly.2025.S01E14.1080p.NF.WEB-DL.H.264.AAC-UBWEB"
+    )
+    assert meta["codec"] == "x264/AVC"
+
+
+def test_parse_title_metadata_dotted_h265_maps_to_hevc_label():
+    meta = parse_title_metadata("The.Odyssey.2026.2160p.IQ.WEB-DL.H.265.AAC-ADWeb")
+    assert meta["codec"] == "x265/HEVC"
+
+
+def test_partition_series_rows_demotes_episode_title_collision():
+    """A series name colliding with another show's EPISODE title must not
+    win selection: searching the 2025 series "The Good the Bad and the
+    Ugly" returned The.Rookie.S01E03.The.Good.the.Bad.and.the.Ugly...
+    and auto-select played The Rookie (run 2026-07-18T20-08-47Z)."""
+    from resources.lib.filter import partition_series_rows, prefer_series_rows
+
+    rookie = _make_result(
+        "The.Rookie.S01E03.The.Good.the.Bad.and.the.Ugly.1080p.AMZN.WEB-DL.DDP5.1.H.264-NTb"
+    )
+    true_show = _make_result(
+        "The.Good.the.Bad.and.the.Ugly.2025.S01E03.1080p.NF.WEB-DL.H.264.AAC-UBWEB"
+    )
+
+    matching, rest = partition_series_rows(
+        [rookie, true_show], "The Good the Bad and the Ugly"
+    )
+    assert matching == [true_show]
+    assert rest == [rookie]
+
+    ordered = prefer_series_rows([rookie, true_show], "The Good the Bad and the Ugly")
+    assert ordered == [true_show, rookie]
+
+
+def test_prefer_series_rows_keeps_order_when_nothing_matches():
+    from resources.lib.filter import prefer_series_rows
+
+    rows = [
+        _make_result("The.Rookie.S01E03.1080p.AMZN.WEB-DL.DDP5.1.H.264-NTb"),
+        _make_result("Alien.1979.1080p.BluRay.DDP.5.1.x264-hallowed"),
+    ]
+    assert prefer_series_rows(rows, "The Good the Bad and the Ugly") == rows
+
+
+def test_partition_series_rows_unparsed_title_needs_exact_match():
+    """When PTT cannot isolate a show title the identity falls back to
+    the WHOLE normalized release name, which contains the searched
+    phrase by construction — containment must not count for those."""
+    from resources.lib.filter import partition_series_rows
+
+    row = _make_result("The.Good.the.Bad.and.the.Ugly.Extra.Tokens.XYZ")
+    with patch("resources.lib.ptt.parse_title", return_value={}):
+        matching, rest = partition_series_rows([row], "The Good the Bad and the Ugly")
+    assert not matching
+    assert rest == [row]
+
+
 def test_parse_title_metadata_4k_hdr():
     meta = parse_title_metadata(
         "Dune.Part.Two.2024.2160p.WEB-DL.DDP5.1.Atmos.DV.HDR.H.265-FLUX"
@@ -111,7 +206,7 @@ def test_parse_title_metadata_empty_title():
     assert meta["resolution"] == ""
     assert meta["codec"] == ""
     assert meta["group"] == ""
-    assert meta["hdr"] == []
+    assert meta["hdr"] == ["SDR"]  # no HDR tag means SDR
     assert meta["audio"] == []
     assert meta["languages"] == []
 
@@ -153,7 +248,7 @@ def _all_pass_settings():
     return {
         "resolutions": ["2160p", "1080p", "720p", "480p"],
         "hdr": ["HDR10", "HDR10+", "Dolby Vision", "HLG", "SDR"],
-        "audio": ["Atmos", "TrueHD", "DTS-HD MA", "DTS:X", "DD+", "DD", "AAC"],
+        "audio": ["Atmos", "TrueHD", "DTS-HD MA", "DTS:X", "DTS", "DD+", "DD", "AAC"],
         "codecs": ["x265/HEVC", "x264/AVC", "AV1", "VP9", "MPEG-2"],
         "languages": [],
         "exclude_keywords": [],
@@ -173,7 +268,7 @@ def test_filter_pipeline_realistic_titles(mock_settings):
     mock_settings.return_value = {
         "resolutions": ["1080p"],
         "hdr": ["SDR"],
-        "audio": ["Atmos", "TrueHD", "DTS-HD MA", "DTS:X", "DD+", "DD", "AAC"],
+        "audio": ["Atmos", "TrueHD", "DTS-HD MA", "DTS:X", "DTS", "DD+", "DD", "AAC"],
         "codecs": ["x265/HEVC", "x264/AVC"],
         "languages": [],
         "exclude_keywords": ["cam"],
@@ -348,7 +443,7 @@ def test_filter_preferred_release_group_boosted(mock_settings):
         "languages": [],
         "exclude_keywords": [],
         "require_keywords": [],
-        "release_group": ["SPARKS"],
+        "remux_tiers": [["SPARKS"], [], []],
         "exclude_release_group": [],
         "min_size": 0,
         "max_size": 0,
@@ -394,7 +489,7 @@ def test_filter_exclude_release_group(mock_settings):
 
 @patch("resources.lib.filter._get_filter_settings")
 def test_filter_very_large_size(mock_settings):
-    """100GB+ files should not overflow or crash."""
+    """100 GB+ files should not overflow or crash."""
     mock_settings.return_value = _all_pass_settings()
     results = [_make_result("Movie.2024.2160p.REMUX-GRP", size="107374182400")]
     filtered, _ = filter_results(results)
@@ -678,7 +773,7 @@ def test_filter_results_reparses_partial_prefilled_meta(mock_settings):
 
 @patch("resources.lib.filter._get_filter_settings")
 def test_filter_results_reparses_malformed_prefilled_meta(mock_settings):
-    """filter_results should reject fully-keyed metadata with unsafe value types."""
+    """filter_results should reject fully keyed metadata with unsafe value types."""
     mock_settings.return_value = _all_pass_settings()
     result = _make_result("Movie.2024.1080p.BluRay.x264-GRP")
     result["_meta"] = {
@@ -962,10 +1057,10 @@ def test_filter_results_logs_timing(
 # --- _get_filter_settings tests (direct coverage of the Kodi-settings reader) ---
 
 
-@patch("xbmcaddon.Addon")
-def test_get_filter_settings_collects_enabled_resolutions_and_codecs(mock_addon):
-    """When specific resolution / codec toggles are "true", the
-    corresponding labels show up in the returned lists; disabled
+@patch("resources.lib.router._get_script_setting")
+def test_get_filter_settings_collects_enabled_resolutions_and_codecs(mock_get):
+    """When specific resolution / codec toggles are `true`, the
+    corresponding labels show up in the returned lists; `false`
     toggles don't leak through."""
     from resources.lib.filter import _get_filter_settings
 
@@ -978,7 +1073,7 @@ def test_get_filter_settings_collects_enabled_resolutions_and_codecs(mock_addon)
         "filter_atmos": "true",
         "filter_english": "true",
     }
-    mock_addon.return_value.getSetting.side_effect = lambda k: enabled.get(k, "false")
+    mock_get.side_effect = lambda k, default="": enabled.get(k, "false")
 
     settings = _get_filter_settings()
 
@@ -993,13 +1088,13 @@ def test_get_filter_settings_collects_enabled_resolutions_and_codecs(mock_addon)
     assert "Atmos" in settings["audio"]
     assert "DD" not in settings["audio"]
     # Languages are stored as ISO 639-1 codes (matching PTT's output)
-    # rather than UI labels — see TODO.md §H.2-H11.
+    # rather than UI labels—see TODO.md §H.2-H11.
     assert "en" in settings["languages"]
     assert "es" not in settings["languages"]
 
 
-@patch("xbmcaddon.Addon")
-def test_get_filter_settings_csv_fields_split_and_stripped(mock_addon):
+@patch("resources.lib.router._get_script_setting")
+def test_get_filter_settings_csv_fields_split_and_stripped(mock_get):
     """Comma-separated settings (exclude_keywords, release_group, etc.)
     must be split on commas, whitespace trimmed, and empty entries
     dropped."""
@@ -1011,18 +1106,18 @@ def test_get_filter_settings_csv_fields_split_and_stripped(mock_addon):
         "filter_release_group": "GRP1,GRP2",
         "filter_exclude_release_group": "  NUKED  , ",
     }
-    mock_addon.return_value.getSetting.side_effect = lambda k: raw.get(k, "")
+    mock_get.side_effect = lambda k, default="": raw.get(k, default)
 
     settings = _get_filter_settings()
 
     assert settings["exclude_keywords"] == ["cam", "hdcam", "ts"]
     assert settings["require_keywords"] == []
-    assert settings["release_group"] == ["grp1", "grp2"]
+    assert "release_group" not in settings
     assert settings["exclude_release_group"] == ["nuked"]
 
 
-@patch("xbmcaddon.Addon")
-def test_get_filter_settings_int_fields_fall_back_on_non_numeric(mock_addon):
+@patch("resources.lib.router._get_script_setting")
+def test_get_filter_settings_int_fields_fall_back_on_non_numeric(mock_get):
     """Non-numeric strings for int-valued settings must fall back to the
     documented defaults rather than raising ValueError."""
     from resources.lib.filter import _get_filter_settings
@@ -1032,7 +1127,7 @@ def test_get_filter_settings_int_fields_fall_back_on_non_numeric(mock_addon):
         "filter_max_size": "",
         "max_results": "",
     }
-    mock_addon.return_value.getSetting.side_effect = lambda k: raw.get(k, "")
+    mock_get.side_effect = lambda k, default="": raw.get(k, default)
 
     settings = _get_filter_settings()
 
@@ -1042,13 +1137,23 @@ def test_get_filter_settings_int_fields_fall_back_on_non_numeric(mock_addon):
     assert settings["max_results"] == 25
 
 
-@patch("xbmcaddon.Addon")
-def test_get_filter_settings_returns_empty_lists_when_nothing_enabled(mock_addon):
-    """All toggles "false" / unset must produce empty lists rather than
-    partial junk — this is the fresh-install shape."""
+@patch("resources.lib.router._get_script_setting")
+def test_get_filter_settings_returns_empty_lists_when_nothing_enabled(mock_get):
+    """Toggles explicitly set to false produce empty known-format selections."""
     from resources.lib.filter import _get_filter_settings
 
-    mock_addon.return_value.getSetting.side_effect = lambda k: ""
+    mock_get.side_effect = lambda k, d="": (
+        "false"
+        if k.startswith("filter_")
+        and k
+        not in {
+            "filter_exclude_keywords",
+            "filter_require_keywords",
+            "filter_release_group",
+            "filter_exclude_release_group",
+        }
+        else ""
+    )
 
     settings = _get_filter_settings()
 
@@ -1059,7 +1164,7 @@ def test_get_filter_settings_returns_empty_lists_when_nothing_enabled(mock_addon
     assert settings["languages"] == []
     assert settings["exclude_keywords"] == []
     assert settings["require_keywords"] == []
-    assert settings["release_group"] == []
+    assert "release_group" not in settings
     assert settings["exclude_release_group"] == []
 
 
@@ -1098,7 +1203,7 @@ def _build_size_settings(min_raw, max_raw):
     """Lookup table for ``settings_getter`` style filter resolution.
 
     Only the size keys are populated; everything else defaults to "" so
-    every other filter is disabled and we isolate the size handling.
+    every other filter stays off, which isolates the size handling.
     """
     overrides = {
         "filter_min_size": str(min_raw),
@@ -1113,7 +1218,7 @@ def _build_size_settings(min_raw, max_raw):
 
 def test_get_filter_settings_inverted_range_zeros_both_bounds():
     """min_size > max_size silently rejected everything before Fix #5.
-    Now both bounds zero out (filter disabled) and we log a warning."""
+    Now both bounds zero out (filter off) and the code logs a warning."""
     from resources.lib.filter import _get_filter_settings
 
     getter = _build_size_settings(min_raw=10000, max_raw=5000)
@@ -1129,7 +1234,7 @@ def test_get_filter_settings_inverted_range_zeros_both_bounds():
 
 
 def test_get_filter_settings_open_ended_floor_preserved():
-    """min>0 with max=0 (no upper bound) is a valid configuration —
+    """min>0 with max=0 (no upper bound) is a valid configuration:
     the inverted-range check must NOT zero it out."""
     from resources.lib.filter import _get_filter_settings
 
@@ -1200,7 +1305,7 @@ def test_get_filter_settings_valid_range_unchanged():
 
 
 def _complete_meta(title="Movie.2024.1080p.BluRay.x264-GROUP"):
-    """A fully-parsed _meta dict (the complete parse_title_metadata contract)."""
+    """A fully parsed _meta dict (the complete parse_title_metadata contract)."""
     return parse_title_metadata(title)
 
 
@@ -1256,21 +1361,128 @@ def test_partial_cached_meta_is_reparsed_not_reused(mock_settings):
     }
     filtered, all_parsed = filter_results([result])
     meta = all_parsed[0]["_meta"]
-    # Reparsed: the full contract keys are now present...
+    # Reparsed: the full contract keys are now present,
     for key in ("quality", "edition", "year", "upscaled", "container"):
         assert key in meta
-    # ...and the values reflect the real title, not the stale partial dict.
+    # and the values reflect the real title, not the stale partial dict.
     assert meta["resolution"] == "2160p"
     assert _has_filter_metadata_shape(meta) is True
 
 
 def test_normalize_fallback_meta_preserves_channels():
-    """Regex-fallback normalization must thread the extracted channels (5.1/7.1)
+    """Fallback normalization must thread the extracted channels (5.1/7.1)
     instead of hardcoding "", so fallback_streams_match sees the real signal
     (parity with the PTT path). Red-on-regression: the old code returned ""."""
     from resources.lib.filter import _fallback_parse, _normalize_fallback_meta
 
     parsed = _fallback_parse("Movie.2024.1080p.BluRay.DTS.5.1.x264-GROUP")
-    assert parsed["channels"] == "5.1"  # regex fallback extracts it
+    assert parsed["channels"] == "5.1"  # the fallback extracts it
     meta = _normalize_fallback_meta(parsed)
     assert meta["channels"] == "5.1"
+
+
+# --- first_rejecting_filter / _filter_reject stamping ---
+
+
+def _hevc_only_settings():
+    """Mirror of the live-box config that hid the Memento AVC remux."""
+    return {
+        "resolutions": ["2160p", "1080p"],
+        "hdr": ["HDR10", "HDR10+", "Dolby Vision", "HLG", "SDR"],
+        "audio": ["Atmos", "TrueHD", "DTS-HD MA", "DTS:X", "DD+"],
+        "codecs": ["x265/HEVC"],
+        "languages": [],
+        "exclude_keywords": [],
+        "require_keywords": [],
+        "release_group": [],
+        "exclude_release_group": [],
+        "min_size": 0,
+        "max_size": 0,
+        "sort_order": 0,
+        "max_results": 25,
+    }
+
+
+def test_first_rejecting_filter_memento_avc_remux_names_codec():
+    """Regression: the exact release the HEVC-only box config silently hid."""
+    title = "Memento.2000.BluRay.1080p.DTS-HD.MA.5.1.AVC.HYBRID.REMUX-FraMeSToR"
+    meta = parse_title_metadata(title)
+    result = _make_result(title, size="34246891520")
+    assert first_rejecting_filter(result, meta, _hevc_only_settings()) == "codec"
+    assert matches_filters(result, meta, _hevc_only_settings()) is False
+
+
+def test_first_rejecting_filter_returns_none_for_kept_result():
+    title = "Memento.2000.1080p.BluRay.x265-GRP"
+    meta = parse_title_metadata(title)
+    result = _make_result(title)
+    assert first_rejecting_filter(result, meta, _hevc_only_settings()) is None
+    assert matches_filters(result, meta, _hevc_only_settings()) is True
+
+
+def test_first_rejecting_filter_reports_first_failure_in_order():
+    """A 720p x264 title fails resolution before codec—order matters."""
+    title = "Movie.2024.720p.WEB-DL.x264-GRP"
+    meta = parse_title_metadata(title)
+    result = _make_result(title)
+    assert first_rejecting_filter(result, meta, _hevc_only_settings()) == "resolution"
+
+
+def test_first_rejecting_filter_keyword_group_and_size_reasons():
+    title = "Movie.2024.1080p.BluRay.x265-GRP"
+    meta = parse_title_metadata(title)
+    result = _make_result(title, size=str(6 * 1024**3))
+
+    keyword = _hevc_only_settings()
+    keyword["exclude_keywords"] = ["bluray"]
+    assert first_rejecting_filter(result, meta, keyword) == "keyword"
+
+    group = _hevc_only_settings()
+    group["exclude_release_group"] = ["grp"]
+    assert first_rejecting_filter(result, meta, group) == "group"
+
+    size = _hevc_only_settings()
+    size["max_size"] = 1024  # MB; the 6 GB result exceeds it
+    assert first_rejecting_filter(result, meta, size) == "size"
+
+
+def test_first_rejecting_filter_hdr_audio_language_reasons():
+    hdr_settings = _hevc_only_settings()
+    hdr_settings["hdr"] = ["Dolby Vision"]
+    title = "Movie.2024.1080p.BluRay.SDR.x265-GRP"
+    meta = parse_title_metadata(title)
+    result = _make_result(title)
+    assert first_rejecting_filter(result, meta, hdr_settings) == "HDR"
+
+    audio_settings = _hevc_only_settings()
+    audio_settings["audio"] = ["TrueHD"]
+    aac_title = "Movie.2024.1080p.WEB.AAC.x265-GRP"
+    aac_meta = parse_title_metadata(aac_title)
+    assert (
+        first_rejecting_filter(_make_result(aac_title), aac_meta, audio_settings)
+        == "audio"
+    )
+
+    lang_settings = _hevc_only_settings()
+    lang_settings["languages"] = ["en"]
+    fr_title = "Movie.2024.FRENCH.1080p.BluRay.x265-GRP"
+    fr_meta = parse_title_metadata(fr_title)
+    assert (
+        first_rejecting_filter(_make_result(fr_title), fr_meta, lang_settings)
+        == "language"
+    )
+
+
+@patch("resources.lib.filter._get_filter_settings")
+def test_filter_results_stamps_filter_reject_on_both_lists(mock_settings):
+    mock_settings.return_value = _hevc_only_settings()
+    results = [
+        _make_result("Movie.2024.1080p.BluRay.x264-GRP"),
+        _make_result("Movie.2024.1080p.BluRay.x265-GRP"),
+    ]
+    filtered, all_parsed = filter_results(results)
+
+    rejects = {r["title"]: r["_filter_reject"] for r in all_parsed}
+    assert rejects["Movie.2024.1080p.BluRay.x264-GRP"] == "codec"
+    assert rejects["Movie.2024.1080p.BluRay.x265-GRP"] is None
+    assert [r["_filter_reject"] for r in filtered] == [None]

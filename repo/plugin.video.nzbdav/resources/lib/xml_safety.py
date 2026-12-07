@@ -7,8 +7,8 @@ Kodi installs typically ship only the Python standard library. Its
 ``xml.etree.ElementTree`` ignores *external* entities but still expands
 *internal* ones, so a hostile or compromised indexer can hand us a
 "billion laughs" payload (``<!ENTITY b "&a;&a;...">``) and exhaust CPU/memory
-during parsing. Disabling expat's ``ExternalEntityRefHandler`` — the pattern
-several call sites hand-rolled — does **not** stop this: internal entity
+during parsing. Disabling expat's ``ExternalEntityRefHandler``—the pattern
+several call sites hand-rolled—does **not** stop this: internal entity
 expansion has no such handler.
 
 ``defusedxml`` blocks both attack classes but is optional on Kodi. This module
@@ -24,7 +24,7 @@ import re
 
 # This module is the XXE guard itself: the stdlib is the documented defusedxml
 # fallback and the ``ParseError`` source, and entity declarations are refused in
-# ``safe_fromstring`` before any parse — so this import is safe by construction.
+# ``safe_fromstring`` before any parse—so this import is safe by construction.
 # nosemgrep
 import xml.etree.ElementTree as _stdlib_et  # nosec B405
 
@@ -49,9 +49,10 @@ ParseError = _stdlib_et.ParseError
 # too), so existing ``except ValueError`` handlers keep working.
 UnsafeXmlError = _UnsafeXmlError
 
-# A real entity declaration only exists inside a ``<!DOCTYPE ... [ ... ]>``:
+# A real entity declaration only exists inside a
+# ``<!DOCTYPE name [ entity declarations ]>``:
 # billion-laughs and XXE both require the DTD. Scanning the *logical text* for
-# both markers — rather than raw bytes for ``<!ENTITY`` alone — closes two gaps:
+# both markers—rather than raw bytes for ``<!ENTITY`` alone—closes two gaps:
 #   * a multi-byte encoding (UTF-16/UTF-32) can't smuggle the declaration past a
 #     raw ASCII byte scan (the parser would still decode and expand it), and
 #   * a literal ``<!ENTITY`` sitting inertly in a comment or CDATA section (with
@@ -66,7 +67,7 @@ _XML_DECL_ENCODING_RE = re.compile(r'encoding\s*=\s*["\']([\w.\-]+)["\']')
 # an explicit BOM, or the byte pattern of the mandatory ``<`` start character
 # under each UTF-16/32 endianness. Ordered longest-prefix first so a 4-byte
 # UTF-32 marker is never shadowed by its 2-byte UTF-16 prefix. Endianness is
-# explicit — decoding with the wrong one would mangle the ASCII markup tokens.
+# explicit—decoding with the wrong one would mangle the ASCII markup tokens.
 _BOM_CODECS = (
     (b"\x00\x00\xfe\xff", "utf-32-be"),
     (b"\x00\x00\x00<", "utf-32-be"),
@@ -83,10 +84,10 @@ _BOM_CODECS = (
 def _xml_bytes_to_text(payload):
     """Decode XML bytes to logical text for the entity scan.
 
-    Honours a byte-order mark and the ``<?xml encoding=...?>`` declaration so
-    UTF-16/UTF-32 payloads can't hide an entity declaration from the scan.
-    ``errors="replace"`` keeps this best-effort; the real parse still runs on
-    the original bytes.
+    Honours a byte-order mark and the ``encoding`` attribute of the ``<?xml?>``
+    declaration so UTF-16/UTF-32 payloads can't hide an entity declaration from the
+    scan. ``errors="replace"`` keeps this best-effort; the real parse still runs
+    on the original bytes.
     """
     for prefix, codec in _BOM_CODECS:
         if payload[: len(prefix)] == prefix:
@@ -111,8 +112,8 @@ def _entity_scan_texts(payload):
 
     The best-guess decoding (BOM/declared-encoding) plus BOTH UTF-16
     endiannesses. The UTF-16 candidates catch a BOM-less UTF-16 stream the
-    prefix sniffer can't classify — e.g. one that opens with legal XML
-    whitespace so the ``<`` isn't at byte 0 — which stdlib expat still
+    prefix sniffer can't classify—for example, one that opens with legal XML
+    whitespace so the ``<`` isn't at byte 0—which stdlib expat still
     auto-detects and would expand. A valid, null-free UTF-8/single-byte
     document cannot spell the null-interleaved markers under a UTF-16 decode,
     so scanning these extra views adds no false positives.
@@ -151,3 +152,136 @@ def safe_fromstring(xml_text):
     _reject_entity_declarations(xml_text)
     # nosemgrep
     return _ET.fromstring(xml_text)  # nosec B314 — entity declarations refused above
+
+
+# The longest prolog (XML declaration, comments, DOCTYPE) ``safe_iterparse``
+# accepts before the root element; real NZB prologs are a few hundred bytes.
+_PROLOG_SCAN_BYTES = 1024 * 1024
+_PROLOG_CHUNK_BYTES = 64 * 1024
+
+
+class _RootReached(Exception):
+    """Internal: the prolog scan reached the root element."""
+
+
+def _vet_prolog(path):
+    """Parse the file's prolog with expat until the ROOT element starts.
+
+    Refuses an entity declaration, a DOCTYPE with an internal subset, and a
+    prolog longer than ``_PROLOG_SCAN_BYTES`` -- however it is padded
+    (whitespace, comments, processing instructions), since expat itself finds
+    where the prolog ends. Entities are only ever declared in the prolog, so a
+    vetted prolog makes the stdlib stream parse safe.
+    """
+    # nosemgrep
+    from xml.parsers import expat  # nosec B407 - only vets the prolog, expands nothing
+
+    def _start(*_args):
+        raise _RootReached()
+
+    def _doctype(_name, _sysid, _pubid, has_internal_subset):
+        if has_internal_subset:
+            raise _UnsafeXmlError("XML internal DTD subsets are not allowed")
+
+    def _entity(*_args):
+        raise _UnsafeXmlError("XML entity declarations are not allowed")
+
+    parser = expat.ParserCreate()
+    parser.StartElementHandler = _start
+    parser.StartDoctypeDeclHandler = _doctype
+    parser.EntityDeclHandler = _entity
+    if hasattr(path, "read"):
+        start = path.tell()
+        try:
+            _scan_prolog(parser, path, expat)
+        finally:
+            path.seek(start)
+        return
+    with open(path, "rb") as handle:
+        _scan_prolog(parser, handle, expat)
+
+
+def _scan_prolog(parser, handle, expat):
+    """Feed ``handle`` to ``parser`` until the root element (or a limit)."""
+    scanned = 0
+    while scanned <= _PROLOG_SCAN_BYTES:
+        chunk = handle.read(_PROLOG_CHUNK_BYTES)
+        try:
+            parser.Parse(chunk, not chunk)
+        except _RootReached:
+            return
+        except expat.ExpatError as exc:
+            raise _UnsafeXmlError("malformed XML prolog: {}".format(exc)) from exc
+        if not chunk:
+            raise _UnsafeXmlError("XML document has no root element")
+        scanned += len(chunk)
+    raise _UnsafeXmlError("XML prolog is too long")
+
+
+_CHECK_CHUNK_BYTES = 1024 * 1024
+
+
+def check_well_formed(path):
+    """Read a whole XML file with expat and build nothing; raise if it is bad.
+
+    ``path`` is a file path or a seekable binary stream, read from its start
+    and left where it was.
+    Raises ``ParseError`` for XML that is not well-formed and
+    ``UnsafeXmlError`` for an entity declaration or a DOCTYPE with an internal
+    subset, the same documents ``safe_iterparse`` refuses. With no element
+    handlers set, expat checks the document at its own speed and in constant
+    memory, so a caller that locates data some other way (the NZB fingerprint
+    scan) can still have this module decide whether the document is valid.
+    """
+    # nosemgrep
+    from xml.parsers import expat  # nosec B407 - validates only, expands nothing
+
+    def _doctype(_name, _sysid, _pubid, has_internal_subset):
+        if has_internal_subset:
+            raise _UnsafeXmlError("XML internal DTD subsets are not allowed")
+
+    def _entity(*_args):
+        raise _UnsafeXmlError("XML entity declarations are not allowed")
+
+    parser = expat.ParserCreate()
+    parser.StartDoctypeDeclHandler = _doctype
+    parser.EntityDeclHandler = _entity
+
+    def _feed(handle):
+        try:
+            while True:
+                chunk = handle.read(_CHECK_CHUNK_BYTES)
+                parser.Parse(chunk, not chunk)
+                if not chunk:
+                    return
+        except expat.ExpatError as exc:
+            raise ParseError("malformed XML: {}".format(exc)) from exc
+
+    if hasattr(path, "read"):
+        start = path.tell()
+        try:
+            path.seek(0)
+            _feed(path)
+        finally:
+            path.seek(start)
+        return
+    with open(path, "rb") as handle:
+        _feed(handle)
+
+
+def safe_iterparse(path, events=("end",)):
+    """Stream-parse an XML file (a path or a seekable binary stream), refusing
+    entity declarations.
+
+    The file-backed twin of ``safe_fromstring`` for large documents: memory
+    stays bounded by the caller detaching elements as it goes. Uses
+    ``defusedxml`` when present; on the stdlib fallback the whole prolog is
+    vetted first by expat (``_vet_prolog``), which is where any entity must be
+    declared.
+    """
+    if _USING_DEFUSEDXML:
+        # nosemgrep
+        return _ET.iterparse(path, events=events, forbid_dtd=False)
+    _vet_prolog(path)
+    # nosemgrep
+    return _stdlib_et.iterparse(path, events=events)  # nosec B314 — prolog vetted above

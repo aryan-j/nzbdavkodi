@@ -20,11 +20,11 @@ class _HlsServeMixin:  # pylint: disable=too-few-public-methods
     # ------------------------------------------------------------------
     # HLS playlist/segment handlers
     #
-    # For the force-remux-huge-file path we expose the remuxed output as
+    # For huge files in force-remux mode the proxy exposes the remuxed output as
     # an HLS VOD playlist (``/hls/<session>/playlist.m3u8``) with fixed-
     # duration MPEG-TS segments (``/hls/<session>/seg_<N>.ts``). Kodi's
     # HLS demuxer reads the ``#EXTINF`` values to compute the timeline
-    # and translates a user seek into a segment request — no tail probe,
+    # and translates a user seek into a segment request—no tail probe,
     # no in-file index needed, and each segment is an independent fresh
     # ffmpeg invocation with ``-ss <segment_start> -t <segment_length>``
     # so playback resumes correctly at any point in a multi-GB source.
@@ -38,7 +38,7 @@ class _HlsServeMixin:  # pylint: disable=too-few-public-methods
         recommendation for fMP4) and adds an EXT-X-MAP tag pointing at
         init.mp4. Segment URIs use the right extension for the session's
         segment_format (m4s vs ts), unpadded so they're readable in
-        Kodi's logs — the URL parser absorbs leading zeros either way.
+        Kodi's logs—the URL parser absorbs leading zeros either way.
         """
         producer = ctx.get("hls_producer")
         if producer is not None:
@@ -123,7 +123,9 @@ class _HlsServeMixin:  # pylint: disable=too-few-public-methods
             return
         init_path = producer.wait_for_init()
         if init_path is None:
-            _sp.xbmc.log("NZB-DAV: HLS init wait timed out", _sp.xbmc.LOGWARNING)
+            _sp.xbmc.log(
+                ("NeNeTeePee-Stream-Kodi: HLS init wait timed out"), _sp.xbmc.LOGWARNING
+            )
             self.send_error(504)
             return
         # Serve the canonical bytes cached in the producer, not whatever
@@ -134,7 +136,7 @@ class _HlsServeMixin:  # pylint: disable=too-few-public-methods
         # and keep it cached, so Kodi would be playing later segments
         # against an ``elst`` that referenced a different base time.
         # The canonical-bytes cache guarantees every Kodi fetch returns
-        # the first init's bytes regardless of respawn state — which
+        # the first init's bytes regardless of respawn state—which
         # makes the init compatible with every segment the producer
         # emits.
         body = getattr(producer, "_canonical_init_bytes", None)
@@ -148,7 +150,7 @@ class _HlsServeMixin:  # pylint: disable=too-few-public-methods
                     body = f.read()
             except OSError as e:
                 _sp.xbmc.log(
-                    "NZB-DAV: HLS init read failed: {}".format(e),
+                    "NeNeTeePee-Stream-Kodi: HLS init read failed: {}".format(e),
                     _sp.xbmc.LOGERROR,
                 )
                 self.send_error(500)
@@ -172,12 +174,12 @@ class _HlsServeMixin:  # pylint: disable=too-few-public-methods
 
         The producer runs ONE ffmpeg per session using ffmpeg's
         segment muxer, so linear playback doesn't pay a cold-start
-        per segment — ffmpeg keeps producing segments at ~5× real
+        per segment—ffmpeg keeps producing segments at ~5× real
         time as long as Kodi drains them. The only cold start is on
         session open and on seek.
 
         Seeks land here as a segment request whose index is far from
-        the currently-producing segment; ``HlsProducer.wait_for_segment``
+        the currently producing segment; ``HlsProducer.wait_for_segment``
         detects that and kills/restarts ffmpeg at the new position.
         """
         producer = ctx.get("hls_producer")
@@ -192,7 +194,7 @@ class _HlsServeMixin:  # pylint: disable=too-few-public-methods
         segment_path = producer.wait_for_segment(seg_n)
         if segment_path is None:
             _sp.xbmc.log(
-                "NZB-DAV: HLS seg {} wait timed out".format(seg_n),
+                "NeNeTeePee-Stream-Kodi: HLS seg {} wait timed out".format(seg_n),
                 _sp.xbmc.LOGWARNING,
             )
             self.send_error(504)
@@ -237,8 +239,8 @@ class _HlsServeMixin:  # pylint: disable=too-few-public-methods
         window: a respawn-driven unlink between getsize() and open()
         would leave the handler advertising a size that no longer
         exists. Holding the fd pins the inode even if the dir entry is
-        later unlinked, so Content-Length stays in sync with what we
-        read.
+        later unlinked, so Content-Length stays in sync with what the handler
+        reads.
         """
         try:
             seg_file = open(
@@ -246,7 +248,7 @@ class _HlsServeMixin:  # pylint: disable=too-few-public-methods
             )  # noqa: SIM115 — closed by _stream_hls_segment_file / caller
         except OSError as e:
             _sp.xbmc.log(
-                "NZB-DAV: HLS seg {} open failed: {}".format(seg_n, e),
+                "NeNeTeePee-Stream-Kodi: HLS seg {} open failed: {}".format(seg_n, e),
                 _sp.xbmc.LOGERROR,
             )
             self.send_error(500)
@@ -256,7 +258,7 @@ class _HlsServeMixin:  # pylint: disable=too-few-public-methods
         except OSError as e:
             seg_file.close()
             _sp.xbmc.log(
-                "NZB-DAV: HLS seg {} fstat failed: {}".format(seg_n, e),
+                "NeNeTeePee-Stream-Kodi: HLS seg {} fstat failed: {}".format(seg_n, e),
                 _sp.xbmc.LOGERROR,
             )
             self.send_error(500)
@@ -295,21 +297,23 @@ class _HlsServeMixin:  # pylint: disable=too-few-public-methods
                     total += len(chunk)
         except (BrokenPipeError, ConnectionResetError, _sp._socket.timeout):
             _sp.xbmc.log(
-                "NZB-DAV: HLS seg {} client disconnected after {} KB".format(
-                    seg_n, total // 1024
-                ),
+                (
+                    "NeNeTeePee-Stream-Kodi: HLS seg {} client disconnected "
+                    "after {} KB"
+                ).format(seg_n, total // 1024),
                 _sp.xbmc.LOGDEBUG,
             )
         except OSError as e:
             _sp.xbmc.log(
-                "NZB-DAV: HLS seg {} read error: {}".format(seg_n, e),
+                "NeNeTeePee-Stream-Kodi: HLS seg {} read error: {}".format(seg_n, e),
                 _sp.xbmc.LOGWARNING,
             )
         else:
             _sp.xbmc.log(
-                "NZB-DAV: HLS seg {} done (start={:.1f}s dur={:.1f}s {} KB)".format(
-                    seg_n, start, this_dur, total // 1024
-                ),
+                (
+                    "NeNeTeePee-Stream-Kodi: HLS seg {} done (start={:.1f}s "
+                    "dur={:.1f}s {} KB)"
+                ).format(seg_n, start, this_dur, total // 1024),
                 _sp.xbmc.LOGINFO,
             )
 

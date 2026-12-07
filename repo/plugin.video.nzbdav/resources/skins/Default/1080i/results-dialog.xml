@@ -32,7 +32,7 @@
     <!-- Header: Subtitle -->
     <control type="label" id="2">
       <left>20</left><top>34</top><width>600</width><height>20</height>
-      <label>NZB-DAV · NZBHydra2</label>
+      <label>NeNeTeePee-Stream-Kodi · NZBHydra2</label>
       <font>font10</font>
       <textcolor>FF9CA3AF</textcolor>
     </control>
@@ -64,11 +64,12 @@
 
     <!-- Results list — 2 lines per item, 66px each -->
     <control type="list" id="50">
+      <visible>!String.IsEqual(Window.Property(view),compact)</visible>
       <left>0</left><top>60</top><width>1910</width><height>975</height>
       <orientation>vertical</orientation>
       <pagecontrol>60</pagecontrol>
       <onleft>50</onleft>
-      <onright>60</onright>
+      <onright>50</onright>
       <onup>50</onup>
       <ondown>50</ondown>
       <scrolltime>200</scrolltime>
@@ -92,6 +93,17 @@
           <font>font13</font><textcolor>FFD4D4D8</textcolor>
           <label>$INFO[ListItem.Label]</label><aligny>center</aligny>
         </control>
+        <!-- Strikethrough for a release its own REPACK replaces. Kodi text has
+             no strikethrough and a skin font may lack the stroke character, so
+             it is a drawn line; "strike" is how far along the name column the
+             name runs, in percent. -->
+        <control type="progress">
+          <visible>!String.IsEmpty(ListItem.Property(strike))</visible>
+          <left>40</left><top>19</top><width>1140</width><height>2</height>
+          <info>ListItem.Property(strike)</info>
+          <texturebg colordiffuse="00FFFFFF">white.png</texturebg>
+          <midtexture colordiffuse="FFB4B8C0">white.png</midtexture>
+        </control>
         <control type="label">
           <left>1190</left><top>4</top><width>120</width><height>30</height>
           <font>font13</font><textcolor>FFFFFFFF</textcolor>
@@ -113,36 +125,46 @@
           <label>$INFO[ListItem.Property(group)]</label><aligny>center</aligny><align>right</align>
         </control>
 
-        <!-- LINE 2: Res + HDR + Codec + Audio + Source -->
+        <!-- LINE 2: Res + HDR + Codec + Audio + Source + tags (HYBRID, REPACK, NFO, MEDIAINFO) + Container + Filter reason -->
         <control type="label">
           <left>20</left><top>34</top><width>100</width><height>26</height>
           <font>font12</font><textcolor>FFFFFFFF</textcolor>
           <label>$INFO[ListItem.Property(resolution)]</label><aligny>center</aligny>
         </control>
         <control type="label">
-          <left>120</left><top>34</top><width>200</width><height>26</height>
+          <left>120</left><top>34</top><width>170</width><height>26</height>
           <font>font12</font><textcolor>FFFFFFFF</textcolor>
           <label>$INFO[ListItem.Property(hdr)]</label><aligny>center</aligny>
         </control>
         <control type="label">
-          <left>320</left><top>34</top><width>150</width><height>26</height>
+          <left>294</left><top>34</top><width>100</width><height>26</height>
           <font>font12</font><textcolor>FFFFFFFF</textcolor>
           <label>$INFO[ListItem.Property(codec)]</label><aligny>center</aligny>
         </control>
         <control type="label">
-          <left>470</left><top>34</top><width>250</width><height>26</height>
+          <left>398</left><top>34</top><width>240</width><height>26</height>
           <font>font12</font><textcolor>FFFFFFFF</textcolor>
           <label>$INFO[ListItem.Property(audio)]</label><aligny>center</aligny>
         </control>
         <control type="label">
-          <left>720</left><top>34</top><width>150</width><height>26</height>
+          <left>642</left><top>34</top><width>110</width><height>26</height>
           <font>font12</font><textcolor>FFFFFFFF</textcolor>
           <label>$INFO[ListItem.Property(quality)]</label><aligny>center</aligny>
         </control>
         <control type="label">
-          <left>870</left><top>34</top><width>80</width><height>26</height>
+          <left>756</left><top>34</top><width>336</width><height>26</height>
+          <font>font12</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(tags)]</label><aligny>center</aligny>
+        </control>
+        <control type="label">
+          <left>1096</left><top>34</top><width>80</width><height>26</height>
           <font>font12</font><textcolor>FFFFFFFF</textcolor>
           <label>$INFO[ListItem.Property(container)]</label><aligny>center</aligny>
+        </control>
+        <control type="label">
+          <left>1180</left><top>34</top><width>400</width><height>26</height>
+          <font>font12</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(filter_reason)]</label><aligny>center</aligny>
         </control>
 
         <!-- Row separator -->
@@ -181,6 +203,17 @@
           <label>$INFO[ListItem.Label]</label><aligny>center</aligny>
           <scroll>true</scroll>
         </control>
+        <!-- Strikethrough for a release its own REPACK replaces. Kodi text has
+             no strikethrough and a skin font may lack the stroke character, so
+             it is a drawn line; "strike" is how far along the name column the
+             name runs, in percent. -->
+        <control type="progress">
+          <visible>!String.IsEmpty(ListItem.Property(strike))</visible>
+          <left>40</left><top>19</top><width>1140</width><height>2</height>
+          <info>ListItem.Property(strike)</info>
+          <texturebg colordiffuse="00FFFFFF">white.png</texturebg>
+          <midtexture colordiffuse="FFB4B8C0">white.png</midtexture>
+        </control>
         <control type="label">
           <left>1190</left><top>4</top><width>120</width><height>30</height>
           <font>font13</font><textcolor>FFFFFFFF</textcolor>
@@ -206,7 +239,7 @@
           <scroll>true</scroll>
         </control>
 
-        <!-- LINE 2: Res + HDR + Codec + Audio + Source -->
+        <!-- LINE 2: Res + HDR + Codec + Audio + Source + tags (HYBRID, REPACK, NFO, MEDIAINFO) + Container + Filter reason -->
         <control type="label">
           <left>20</left><top>34</top><width>100</width><height>26</height>
           <font>font12</font><textcolor>FFFFFFFF</textcolor>
@@ -214,33 +247,45 @@
           <scroll>true</scroll>
         </control>
         <control type="label">
-          <left>120</left><top>34</top><width>200</width><height>26</height>
+          <left>120</left><top>34</top><width>170</width><height>26</height>
           <font>font12</font><textcolor>FFFFFFFF</textcolor>
           <label>$INFO[ListItem.Property(hdr)]</label><aligny>center</aligny>
           <scroll>true</scroll>
         </control>
         <control type="label">
-          <left>320</left><top>34</top><width>150</width><height>26</height>
+          <left>294</left><top>34</top><width>100</width><height>26</height>
           <font>font12</font><textcolor>FFFFFFFF</textcolor>
           <label>$INFO[ListItem.Property(codec)]</label><aligny>center</aligny>
           <scroll>true</scroll>
         </control>
         <control type="label">
-          <left>470</left><top>34</top><width>250</width><height>26</height>
+          <left>398</left><top>34</top><width>240</width><height>26</height>
           <font>font12</font><textcolor>FFFFFFFF</textcolor>
           <label>$INFO[ListItem.Property(audio)]</label><aligny>center</aligny>
           <scroll>true</scroll>
         </control>
         <control type="label">
-          <left>720</left><top>34</top><width>150</width><height>26</height>
+          <left>642</left><top>34</top><width>110</width><height>26</height>
           <font>font12</font><textcolor>FFFFFFFF</textcolor>
           <label>$INFO[ListItem.Property(quality)]</label><aligny>center</aligny>
           <scroll>true</scroll>
         </control>
         <control type="label">
-          <left>870</left><top>34</top><width>80</width><height>26</height>
+          <left>756</left><top>34</top><width>336</width><height>26</height>
+          <font>font12</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(tags)]</label><aligny>center</aligny>
+          <scroll>true</scroll>
+        </control>
+        <control type="label">
+          <left>1096</left><top>34</top><width>80</width><height>26</height>
           <font>font12</font><textcolor>FFFFFFFF</textcolor>
           <label>$INFO[ListItem.Property(container)]</label><aligny>center</aligny>
+          <scroll>true</scroll>
+        </control>
+        <control type="label">
+          <left>1180</left><top>34</top><width>400</width><height>26</height>
+          <font>font12</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(filter_reason)]</label><aligny>center</aligny>
           <scroll>true</scroll>
         </control>
 
@@ -254,6 +299,7 @@
 
     <!-- Scrollbar for the results list -->
     <control type="scrollbar" id="60">
+      <visible>!String.IsEqual(Window.Property(view),compact)</visible>
       <left>1910</left><top>60</top><width>10</width><height>975</height>
       <orientation>vertical</orientation>
       <onleft>50</onleft>
@@ -266,6 +312,318 @@
       <texturesliderbarfocus colordiffuse="FF4A9EFF">white.png</texturesliderbarfocus>
       <textureslidernib></textureslidernib>
       <textureslidernibfocus></textureslidernibfocus>
+    </control>
+
+    <!-- ==================== LIST COMPACTED (results_view default) ====================
+         One row per release group; the docked panel on the right follows the
+         focused row through Container(51).ListItem properties and is not
+         focusable, so remote navigation is the same as the List view. -->
+    <control type="list" id="51">
+      <visible>String.IsEqual(Window.Property(view),compact)</visible>
+      <left>0</left><top>60</top><width>1250</width><height>975</height>
+      <orientation>vertical</orientation>
+      <pagecontrol>61</pagecontrol>
+      <onleft>51</onleft>
+      <onright>51</onright>
+      <onup>51</onup>
+      <ondown>51</ondown>
+      <scrolltime>200</scrolltime>
+
+      <itemlayout width="1250" height="66">
+        <control type="image">
+          <left>0</left><top>0</top><width>1250</width><height>66</height>
+          <texture>white.png</texture>
+          <colordiffuse>$INFO[ListItem.Property(row_bg)]</colordiffuse>
+        </control>
+
+        <!-- LINE 1: DL (any copy) + Filename + Size + Copies (or the lone indexer) -->
+        <control type="label">
+          <left>6</left><top>4</top><width>32</width><height>30</height>
+          <font>font12</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(available)]</label><aligny>center</aligny>
+        </control>
+        <control type="label">
+          <left>40</left><top>4</top><width>860</width><height>30</height>
+          <font>font13</font><textcolor>FFD4D4D8</textcolor>
+          <label>$INFO[ListItem.Label]</label><aligny>center</aligny>
+        </control>
+        <!-- Strikethrough for a release its own REPACK replaces. Kodi text has
+             no strikethrough and a skin font may lack the stroke character, so
+             it is a drawn line; "strike" is how far along the name column the
+             name runs, in percent. -->
+        <control type="progress">
+          <visible>!String.IsEmpty(ListItem.Property(strike))</visible>
+          <left>40</left><top>19</top><width>860</width><height>2</height>
+          <info>ListItem.Property(strike)</info>
+          <texturebg colordiffuse="00FFFFFF">white.png</texturebg>
+          <midtexture colordiffuse="FFB4B8C0">white.png</midtexture>
+        </control>
+        <control type="label">
+          <left>910</left><top>4</top><width>140</width><height>30</height>
+          <font>font13</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(size)]</label><aligny>center</aligny><align>right</align>
+        </control>
+        <control type="label">
+          <left>1060</left><top>4</top><width>176</width><height>30</height>
+          <font>font12</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(copies)]</label><aligny>center</aligny><align>right</align>
+        </control>
+
+        <!-- LINE 2: Res + HDR + Codec + Audio + Source + tags (HYBRID, REPACK, NFO, MEDIAINFO, filter reason) + Container + Group -->
+        <control type="label">
+          <left>20</left><top>34</top><width>78</width><height>26</height>
+          <font>font12</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(resolution)]</label><aligny>center</aligny>
+        </control>
+        <control type="label">
+          <left>102</left><top>34</top><width>144</width><height>26</height>
+          <font>font12</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(hdr)]</label><aligny>center</aligny>
+        </control>
+        <control type="label">
+          <left>250</left><top>34</top><width>76</width><height>26</height>
+          <font>font12</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(codec)]</label><aligny>center</aligny>
+        </control>
+        <control type="label">
+          <left>330</left><top>34</top><width>230</width><height>26</height>
+          <font>font12</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(audio)]</label><aligny>center</aligny>
+        </control>
+        <control type="label">
+          <left>564</left><top>34</top><width>98</width><height>26</height>
+          <font>font12</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(quality)]</label><aligny>center</aligny>
+        </control>
+        <control type="label">
+          <left>666</left><top>34</top><width>320</width><height>26</height>
+          <font>font12</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(tags)]$INFO[ListItem.Property(filter_reason),  ]</label><aligny>center</aligny>
+        </control>
+        <control type="label">
+          <left>990</left><top>34</top><width>56</width><height>26</height>
+          <font>font12</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(container)]</label><aligny>center</aligny>
+        </control>
+        <control type="label">
+          <left>1050</left><top>34</top><width>186</width><height>26</height>
+          <font>font12</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(group)]</label><aligny>center</aligny><align>right</align>
+        </control>
+
+        <!-- Row separator -->
+        <control type="image">
+          <left>0</left><top>65</top><width>1250</width><height>1</height>
+          <texture>white.png</texture><colordiffuse>FF18181C</colordiffuse>
+        </control>
+      </itemlayout>
+
+      <focusedlayout width="1250" height="66">
+        <control type="image">
+          <left>0</left><top>0</top><width>1250</width><height>66</height>
+          <texture>white.png</texture>
+          <colordiffuse>FF182538</colordiffuse>
+        </control>
+
+        <!-- Same high-contrast left focus bar as the List view. -->
+        <control type="image">
+          <left>0</left><top>0</top><width>4</width><height>66</height>
+          <texture>white.png</texture>
+          <colordiffuse>FF4A9EFF</colordiffuse>
+        </control>
+
+        <!-- LINE 1: DL (any copy) + Filename + Size + Copies (or the lone indexer) -->
+        <control type="label">
+          <left>6</left><top>4</top><width>32</width><height>30</height>
+          <font>font12</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(available)]</label><aligny>center</aligny>
+        </control>
+        <control type="label">
+          <left>40</left><top>4</top><width>860</width><height>30</height>
+          <font>font13</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Label]</label><aligny>center</aligny>
+          <scroll>true</scroll>
+        </control>
+        <!-- Strikethrough for a release its own REPACK replaces. Kodi text has
+             no strikethrough and a skin font may lack the stroke character, so
+             it is a drawn line; "strike" is how far along the name column the
+             name runs, in percent. -->
+        <control type="progress">
+          <visible>!String.IsEmpty(ListItem.Property(strike))</visible>
+          <left>40</left><top>19</top><width>860</width><height>2</height>
+          <info>ListItem.Property(strike)</info>
+          <texturebg colordiffuse="00FFFFFF">white.png</texturebg>
+          <midtexture colordiffuse="FFB4B8C0">white.png</midtexture>
+        </control>
+        <control type="label">
+          <left>910</left><top>4</top><width>140</width><height>30</height>
+          <font>font13</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(size)]</label><aligny>center</aligny><align>right</align>
+          <scroll>true</scroll>
+        </control>
+        <control type="label">
+          <left>1060</left><top>4</top><width>176</width><height>30</height>
+          <font>font12</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(copies)]</label><aligny>center</aligny><align>right</align>
+          <scroll>true</scroll>
+        </control>
+
+        <!-- LINE 2: Res + HDR + Codec + Audio + Source + tags (HYBRID, REPACK, NFO, MEDIAINFO, filter reason) + Container + Group -->
+        <control type="label">
+          <left>20</left><top>34</top><width>78</width><height>26</height>
+          <font>font12</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(resolution)]</label><aligny>center</aligny>
+          <scroll>true</scroll>
+        </control>
+        <control type="label">
+          <left>102</left><top>34</top><width>144</width><height>26</height>
+          <font>font12</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(hdr)]</label><aligny>center</aligny>
+          <scroll>true</scroll>
+        </control>
+        <control type="label">
+          <left>250</left><top>34</top><width>76</width><height>26</height>
+          <font>font12</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(codec)]</label><aligny>center</aligny>
+          <scroll>true</scroll>
+        </control>
+        <control type="label">
+          <left>330</left><top>34</top><width>230</width><height>26</height>
+          <font>font12</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(audio)]</label><aligny>center</aligny>
+          <scroll>true</scroll>
+        </control>
+        <control type="label">
+          <left>564</left><top>34</top><width>98</width><height>26</height>
+          <font>font12</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(quality)]</label><aligny>center</aligny>
+          <scroll>true</scroll>
+        </control>
+        <control type="label">
+          <left>666</left><top>34</top><width>320</width><height>26</height>
+          <font>font12</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(tags)]$INFO[ListItem.Property(filter_reason),  ]</label><aligny>center</aligny>
+          <scroll>true</scroll>
+        </control>
+        <control type="label">
+          <left>990</left><top>34</top><width>56</width><height>26</height>
+          <font>font12</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(container)]</label><aligny>center</aligny>
+          <scroll>true</scroll>
+        </control>
+        <control type="label">
+          <left>1050</left><top>34</top><width>186</width><height>26</height>
+          <font>font12</font><textcolor>FFFFFFFF</textcolor>
+          <label>$INFO[ListItem.Property(group)]</label><aligny>center</aligny><align>right</align>
+          <scroll>true</scroll>
+        </control>
+
+        <!-- Row separator -->
+        <control type="image">
+          <left>0</left><top>65</top><width>1250</width><height>1</height>
+          <texture>white.png</texture><colordiffuse>FF18181C</colordiffuse>
+        </control>
+      </focusedlayout>
+    </control>
+
+    <control type="scrollbar" id="61">
+      <visible>String.IsEqual(Window.Property(view),compact)</visible>
+      <left>1250</left><top>60</top><width>10</width><height>975</height>
+      <orientation>vertical</orientation>
+      <onleft>51</onleft>
+      <onright>61</onright>
+      <onup>61</onup>
+      <ondown>61</ondown>
+      <showonepage>false</showonepage>
+      <texturesliderbackground colordiffuse="00FFFFFF">white.png</texturesliderbackground>
+      <texturesliderbar colordiffuse="FF4A5568">white.png</texturesliderbar>
+      <texturesliderbarfocus colordiffuse="FF4A9EFF">white.png</texturesliderbarfocus>
+      <textureslidernib></textureslidernib>
+      <textureslidernibfocus></textureslidernibfocus>
+    </control>
+
+    <!-- Docked indexer panel: the focused release's copies, one line each. -->
+    <control type="group">
+      <visible>String.IsEqual(Window.Property(view),compact)</visible>
+      <left>1260</left><top>60</top>
+      <control type="image">
+        <left>0</left><top>0</top><width>660</width><height>975</height>
+        <colordiffuse>FF101017</colordiffuse>
+        <texture>white.png</texture>
+      </control>
+      <control type="image">
+        <left>0</left><top>0</top><width>1</width><height>975</height>
+        <colordiffuse>FF262632</colordiffuse>
+        <texture>white.png</texture>
+      </control>
+      <control type="label">
+        <left>30</left><top>20</top><width>600</width><height>30</height>
+        <font>font10</font><textcolor>FF9CA3AF</textcolor>
+        <label>$INFO[Container(51).ListItem.Property(panel_kicker)]</label><aligny>center</aligny>
+      </control>
+      <control type="textbox">
+        <left>30</left><top>58</top><width>600</width><height>104</height>
+        <font>font12</font><textcolor>FFFFFFFF</textcolor>
+        <label>$INFO[Container(51).ListItem.Property(panel_title)]</label>
+      </control>
+      <!-- The lead copy's name as its indexer listed it. -->
+      <control type="textbox">
+        <left>30</left><top>166</top><width>600</width><height>98</height>
+        <font>font10</font><textcolor>FF6B7280</textcolor>
+        <label>$INFO[Container(51).ListItem.Property(panel_raw)]</label>
+      </control>
+      <control type="textbox">
+        <left>30</left><top>268</top><width>600</width><height>70</height>
+        <font>font12</font><textcolor>FFFFFFFF</textcolor>
+        <label>$INFO[Container(51).ListItem.Property(panel_tech)]</label>
+      </control>
+      <control type="image">
+        <left>30</left><top>346</top><width>600</width><height>1</height>
+        <colordiffuse>FF262632</colordiffuse>
+        <texture>white.png</texture>
+      </control>
+      <control type="label">
+        <left>74</left><top>358</top><width>280</width><height>28</height>
+        <font>font10</font><textcolor>FF6B7280</textcolor>
+        <label>$ADDON[plugin.video.nzbdav 30484]</label><aligny>center</aligny>
+      </control>
+      <control type="label">
+        <left>354</left><top>358</top><width>130</width><height>28</height>
+        <font>font10</font><textcolor>FF6B7280</textcolor><align>right</align>
+        <label>$ADDON[plugin.video.nzbdav 30485]</label><aligny>center</aligny>
+      </control>
+      <control type="label">
+        <left>484</left><top>358</top><width>146</width><height>28</height>
+        <font>font10</font><textcolor>FF6B7280</textcolor><align>right</align>
+        <label>$ADDON[plugin.video.nzbdav 30486]</label><aligny>center</aligny>
+      </control>
+      <control type="textbox">
+        <left>30</left><top>394</top><width>44</width><height>486</height>
+        <font>font12</font><textcolor>FFFFFFFF</textcolor>
+        <label>$INFO[Container(51).ListItem.Property(panel_marks)]</label>
+      </control>
+      <control type="textbox">
+        <left>74</left><top>394</top><width>280</width><height>486</height>
+        <font>font12</font><textcolor>FFFFFFFF</textcolor>
+        <label>$INFO[Container(51).ListItem.Property(panel_indexers)]</label>
+      </control>
+      <control type="textbox">
+        <left>354</left><top>394</top><width>130</width><height>486</height>
+        <font>font12</font><textcolor>FFFFFFFF</textcolor>
+        <align>right</align>
+        <label>$INFO[Container(51).ListItem.Property(panel_sizes)]</label>
+      </control>
+      <control type="textbox">
+        <left>484</left><top>394</top><width>146</width><height>486</height>
+        <font>font12</font><textcolor>FFFFFFFF</textcolor>
+        <align>right</align>
+        <label>$INFO[Container(51).ListItem.Property(panel_ages)]</label>
+      </control>
+      <control type="textbox">
+        <left>30</left><top>880</top><width>600</width><height>95</height>
+        <font>font10</font><textcolor>FF9CA3AF</textcolor>
+        <label>$INFO[Container(51).ListItem.Property(panel_foot)]</label>
+      </control>
     </control>
 
     <!-- Footer background -->
@@ -282,17 +640,17 @@
 
     <!-- Footer: filter info -->
     <control type="label" id="5">
-      <left>20</left><top>1040</top><width>800</width><height>30</height>
+      <left>20</left><top>1040</top><width>600</width><height>30</height>
       <label>$INFO[Window.Property(filter_info)]</label>
       <font>font10</font>
       <textcolor>FF9CA3AF</textcolor>
       <aligny>center</aligny>
     </control>
 
-    <!-- Footer: keyboard hints -->
+    <!-- Footer: keyboard hints (set by ResultsDialog._populate) -->
     <control type="label" id="6">
-      <left>800</left><top>1040</top><width>1100</width><height>30</height>
-      <label>[Enter] Download &amp; Play     [Esc] Back</label>
+      <left>620</left><top>1040</top><width>1280</width><height>30</height>
+      <label>$INFO[Window.Property(footer_hints)]</label>
       <font>font10</font>
       <textcolor>FF9CA3AF</textcolor>
       <align>right</align>

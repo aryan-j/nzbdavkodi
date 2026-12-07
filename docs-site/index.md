@@ -1,93 +1,45 @@
-# NZB-DAV for Kodi
+# NeNeTeePee-Stream-Kodi
 
-**NZB-DAV** turns Usenet into a streaming source inside Kodi. You browse movies
-and TV shows in [TMDBHelper](https://github.com/jurialmunkey/plugin.video.themoviedb.helper),
-select a title, and NZB-DAV searches your indexers, starts the download on your
-[nzbdav](https://github.com/nzbdav-dev/nzbdav) server, and plays the file the
-moment it's ready — with a progress bar, seeking, and automatic recovery when a
-source goes bad. You never touch an NZB file.
+Play Usenet movies and TV episodes in Kodi through TMDBHelper. Choose nzbdav / InfiniDysk, RustyGet, NZBGet, or StreamNZB as your playback backend.
 
-!!! note "This add-on provides software, not content"
-    NZB-DAV ships no media and no indexers. You bring your own NZBHydra2 or
-    Prowlarr (or direct Newznab indexers), your own nzbdav server, and your own
-    Usenet provider. NZB-DAV connects those pieces to Kodi.
-
-## What it does
-
-```mermaid
-flowchart LR
-    A[TMDBHelper<br/>pick a movie or episode] --> B[NZB-DAV add-on]
-    B -->|Newznab search| C[NZBHydra2 / Prowlarr /<br/>direct indexers]
-    C -->|results| B
-    B --> D{Filter, rank,<br/>and pick a source}
-    D -->|submit NZB| E[nzbdav server]
-    E -->|poll until ready| B
-    E -->|WebDAV| F[Local stream proxy]
-    F -->|HTTP range, seeking,<br/>gap recovery| G[Kodi player]
-```
-
-nzbdav handles both downloading and serving over WebDAV, so you don't need a
-separate SABnzbd instance. A background stream proxy inside the add-on gives you
-seeking, on-the-fly remuxing, and mid-playback source switching.
-
-## Key capabilities
-
-<div class="grid cards" markdown>
-
--   :material-magnify: __Multi-provider search__
-
-    Query NZBHydra2, Prowlarr, or direct Newznab indexers — together or
-    individually. Results are merged, de-duplicated, and ranked.
-
-    [:octicons-arrow-right-24: Search and indexers](features/search-and-indexers.md)
-
--   :material-filter-variant: __Precise quality filtering__
-
-    Filter by resolution, HDR format, audio codec, video codec, language,
-    release group, size, and keywords. Rank by relevance, size, or age.
-
-    [:octicons-arrow-right-24: Quality filtering](features/quality-filtering.md)
-
--   :material-play-speed: __Reliable playback with seeking__
-
-    A local proxy preserves HTTP range seeking, rewrites tail-`moov` MP4s in
-    pure Python, and offers optional remux tiers for large or awkward files.
-
-    [:octicons-arrow-right-24: Playback and remux](features/playback-and-remux.md)
-
--   :material-swap-horizontal: __Self-healing fallback streams__
-
-    If a source loses articles mid-playback, NZB-DAV switches to a verified
-    alternate release (matched by length + sampled SHA-256) without stopping or
-    rewinding.
-
-    [:octicons-arrow-right-24: Fallback streams](features/fallback-streams.md)
-
-</div>
+The add-on provides no media or indexers. You need your own backend service and Usenet access.
 
 ## Get started
 
-If your indexers and nzbdav server are already running, you can be streaming in
-a few minutes:
-
-1. [Check the prerequisites](getting-started/prerequisites.md).
-2. [Install the add-on](getting-started/installation.md) from the Appz4Fun Kodi
-   repository.
-3. [Configure your connections](getting-started/configuration.md) and test them.
-4. [Set up TMDBHelper](getting-started/tmdbhelper.md) to use NZB-DAV as a player.
+1. [Install the add-on](getting-started/installation.md).
+2. [Connect a backend service](backends/index.md).
+3. [Configure search providers](features/search-and-indexers.md) if you use nzbdav / InfiniDysk, RustyGet or NZBGet.
+4. [Install the TMDBHelper player](getting-started/tmdbhelper.md).
 5. [Play your first title](getting-started/first-playback.md).
 
-## Compatibility at a glance
+This site describes the current source. Released builds can have fewer features. Check the [beta channel guide](getting-started/beta-channel.md) and [release notes](https://github.com/Appz4Fun/NeNeTeePee-Stream-Kodi/releases) for your installed version.
 
-| Area | Support |
-|------|---------|
-| Kodi | 21 (Omega) and later |
-| Operating systems | CoreELEC, LibreELEC, OSMC, Windows, macOS, Linux |
-| Architectures | ARM64 (aarch64), x86-64 |
-| Python | 3.8 and later (runtime is pure Python, no compiled dependencies) |
-| Dependencies | None to install — every library is vendored |
+## Choose a backend
 
-!!! tip "Looking for the source or a quick summary?"
-    The [README](https://github.com/Appz4Fun/nzbdavkodi#readme) is the short
-    version. This site is the complete guide: every setting, every feature, and
-    a technical breakdown of [how it all works](how-it-works/architecture.md).
+| Backend | How it plays | Connection guide |
+| --- | --- | --- |
+| nzbdav / InfiniDysk | Streams video over WebDAV through the add-on proxy. | [Connect nzbdav or InfiniDysk](backends/nzbdav.md) |
+| RustyGet or NZBGet | Downloads and processes the release, then plays the completed file. | [Connect RustyGet or NZBGet](backends/nzbget.md) |
+| StreamNZB | Searches on the server and gives Kodi a direct HTTP stream. | [Connect StreamNZB](backends/streamnzb.md) |
+
+The add-on uses a shared release picker with parsed filenames, quality metadata, filters, and sorting. Recovery differs by backend. Configure the settings that apply to your selected backend.
+
+## Select a release
+
+![Release picker with parsed media details](images/results-dialog.png)
+
+The existing screenshot shows the release picker before the branding change. The current add-on name is `NeNeTeePee-Stream-Kodi`.
+
+Use [quality filtering and sorting](features/quality-filtering.md) to control the releases you see. The picker can also show entries that your filters rejected.
+
+## Find more information
+
+- [Settings reference](reference/settings.md) lists connection and playback options.
+- [Playback and seeking](features/playback-and-remux.md) explains proxy behavior for nzbdav / InfiniDysk.
+- [Fallback streams](features/fallback-streams.md) explains source recovery in the proxy.
+- [Troubleshooting](operations/troubleshooting.md) helps diagnose connection and playback failures.
+- [Architecture](how-it-works/architecture.md) describes the source modules and playback paths.
+
+## Compatibility
+
+The display name is `NeNeTeePee-Stream-Kodi`. The add-on ID remains `plugin.video.nzbdav` so existing installations, settings, and TMDBHelper routes continue to work. The repository and documentation use the new project name.

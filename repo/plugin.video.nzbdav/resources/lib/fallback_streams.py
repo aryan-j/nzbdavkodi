@@ -40,7 +40,7 @@ class _NoRedirectHandler(HTTPRedirectHandler):
 
     The fingerprint probes pin the request URL to the configured-origin
     allow-list via ``_validated_probe_url``, but a vanilla
-    ``urlopen`` opener follows up to 10 redirects — a 302 to a
+    ``urlopen`` opener follows up to 10 redirects—a 302 to a
     different origin would silently bypass the allow-list, and on
     Python <3.11 the Authorization header even leaks across redirects.
     Raising ``HTTPError`` on the 3xx surfaces the redirect as a probe
@@ -166,11 +166,13 @@ from resources.lib.fallback_streams_match import (  # noqa: F401,E402  pylint: d
     _SELECTION_POOL_FIRST_PEER_KEY,
     _TIER0_SIZE_FRACTION,
     _article_digest,
+    _cross_group_mirror_exception,
     _fallback_manifest_peer_matches,
     _fallback_peer_matches,
     _has_prefetch_gate_match,
     _hdr_audio_channels_match,
     _is_distinct_dict_peer,
+    _is_webdl_quality,
     _manifest_candidate_message_ids_are_healthy,
     _manifest_error,
     _manifest_group_bytes,
@@ -190,6 +192,7 @@ from resources.lib.fallback_streams_match import (  # noqa: F401,E402  pylint: d
     _metadata_profile_signature,
     _metadata_profiles_match,
     _multi_result_pool_has_no_distinct_peer,
+    _near_exact_size_match,
     _prefetch_gate_proof,
     _prefetch_peer_match,
     _prefetch_peer_match_meta_ready,

@@ -21,7 +21,7 @@ from resources.lib.xml_safety import safe_fromstring as _safe_fromstring
 def _test_connection(label, url, test_url, ok_condition):
     """Test a service connection and notify the user of the result.
 
-    If url is empty, notifies "<label> URL not configured". Otherwise
+    If the URL is empty, notifies `<label> URL not configured`. Otherwise
     issues a GET to test_url, notifies "<label> connection OK" when
     ok_condition(response) is True, "<label>: unexpected response" when
     False, and "<label>: <error>" (truncated to 60 chars) on exception.
@@ -46,7 +46,7 @@ def _test_connection(label, url, test_url, ok_condition):
         # urllib exceptions often embed the full URL (with apikey!) in
         # str(e). The verbatim-URL substitution catches the most common
         # case; ``redact_text`` handles the residue (apikey embedded in
-        # an error phrase, percent-encoded variants, etc.) — TODO.md §H.2-M31.
+        # an error phrase, percent-encoded variants, etc.)—TODO.md §H.2-M31.
         from resources.lib.http_util import redact_text
 
         err_msg = str(e).replace(test_url, redact_url(test_url))
@@ -188,16 +188,28 @@ def _test_nzbdav_connection():
 
 
 def _test_nzbget_connection():
-    """Test NZBGet JSON-RPC reachability + auth via the version method."""
+    """Test the download server: reachable, signed in, and the chosen kind.
+
+    Both download backends answer the upstream ``version`` call. With RustyGet
+    chosen, a server that turns out to be a stock NZBGet still plays (one
+    ``append`` per NZB), so the test says to choose NZBGet rather than failing;
+    that takes a sentence or two, so it is a dialog and not a toast. A stock
+    NZBGet choice is never asked about anything outside its own API.
+    """
+    import xbmcgui
+
     import resources.lib.router as _router
     from resources.lib.http_util import notify
-    from resources.lib.nzbget_api import test_connection
+    from resources.lib.nzbget_api import supports_appendfleet, test_connection
+    from resources.lib.playback_backend import get_backend, get_setting
 
     ok, _error = test_connection()
-    if ok:
-        notify(_router._addon_name(), _router._string(30224), 3000)
-    else:
+    if not ok:
         notify(_router._addon_name(), _router._string(30225), 5000)
+    elif get_backend(get_setting) == "rustyget" and not supports_appendfleet():
+        xbmcgui.Dialog().ok(_router._addon_name(), _router._string(30802))
+    else:
+        notify(_router._addon_name(), _router._string(30224), 3000)
 
 
 def _test_nzbget_smb():
@@ -210,8 +222,8 @@ def _test_nzbget_smb():
     addon = _router.xbmcaddon.Addon("plugin.video.nzbdav")
     smb_root = addon.getSetting("nzbget_smb_root").strip()
     # xbmcvfs.listdir() does NOT raise for an unreachable/typo'd/wrong-
-    # credentials SMB path — it returns ([], []) and only logs at the C++
-    # VFS layer — so a non-raising listdir is a false "reachable". Gate on
+    # credentials SMB path—it returns ([], []) and only logs at the C++
+    # VFS layer—so a non-raising listdir is a false `reachable`. Gate on
     # xbmcvfs.exists(), which returns False for those paths (the same
     # positive-signal check player_installer.py uses).
     reachable = False

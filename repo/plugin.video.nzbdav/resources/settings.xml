@@ -1,8 +1,34 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?>
 <settings version="1">
 	<section id="plugin.video.nzbdav">
-		<category id="connection" label="30000" help="30356">
-			<group id="1" label="30004">
+
+		<category id="backend" label="30600" help="30612">
+			<group id="1">
+				<setting id="playback_backend" type="integer" label="30600" help="30604">
+					<level>0</level>
+					<default>0</default>
+					<constraints><options>
+						<option label="30601">0</option>
+						<option label="30801">1</option>
+						<option label="30208">3</option>
+						<option label="30602">2</option>
+					</options></constraints>
+					<control type="list" format="string"><heading>30600</heading></control>
+				</setting>
+				<setting id="streamnzb_url" type="string" label="30603" help="30605">
+					<level>0</level>
+					<default></default>
+					<constraints><allowempty>true</allowempty></constraints>
+					<control type="edit" format="string"><heading>30603</heading></control>
+					<dependencies><dependency type="visible" setting="playback_backend">2</dependency></dependencies>
+				</setting>
+				<setting id="streamnzb_token" type="string" label="30606" help="30611">
+					<level>0</level>
+					<default></default>
+					<constraints><allowempty>true</allowempty></constraints>
+					<control type="edit" format="string"><heading>30606</heading><hidden>true</hidden></control>
+					<dependencies><dependency type="visible" setting="playback_backend">2</dependency></dependencies>
+				</setting>
 				<setting id="nzbdav_url" type="string" label="30005" help="30232">
 					<level>0</level>
 					<default>http://localhost:3000</default>
@@ -12,6 +38,9 @@
 					<control type="edit" format="string">
 						<heading>30005</heading>
 					</control>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend">0</dependency>
+					</dependencies>
 				</setting>
 				<setting id="nzbdav_api_key" type="string" label="30003" help="30233">
 					<level>0</level>
@@ -23,6 +52,9 @@
 						<heading>30003</heading>
 						<hidden>true</hidden>
 					</control>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend">0</dependency>
+					</dependencies>
 				</setting>
 				<setting id="action_test_nzbdav" type="action" label="30114" help="30234">
 					<level>0</level>
@@ -30,9 +62,10 @@
 					<control type="button" format="action">
 						<close>true</close>
 					</control>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend">0</dependency>
+					</dependencies>
 				</setting>
-			</group>
-			<group id="2" label="30006">
 				<setting id="webdav_url" type="string" label="30007" help="30235">
 					<level>0</level>
 					<default>http://localhost:8080</default>
@@ -42,6 +75,9 @@
 					<control type="edit" format="string">
 						<heading>30007</heading>
 					</control>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend">0</dependency>
+					</dependencies>
 				</setting>
 				<setting id="webdav_username" type="string" label="30008" help="30236">
 					<level>0</level>
@@ -52,6 +88,9 @@
 					<control type="edit" format="string">
 						<heading>30008</heading>
 					</control>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend">0</dependency>
+					</dependencies>
 				</setting>
 				<setting id="webdav_password" type="string" label="30009" help="30237">
 					<level>0</level>
@@ -63,6 +102,9 @@
 						<heading>30009</heading>
 						<hidden>true</hidden>
 					</control>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend">0</dependency>
+					</dependencies>
 				</setting>
 				<setting id="action_test_webdav" type="action" label="30188" help="30238">
 					<level>0</level>
@@ -70,9 +112,360 @@
 					<control type="button" format="action">
 						<close>true</close>
 					</control>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend">0</dependency>
+					</dependencies>
+				</setting>
+				<setting id="webdav_content_root" type="string">
+					<level>0</level>
+					<default></default>
+					<constraints>
+						<allowempty>true</allowempty>
+					</constraints>
+					<visible>false</visible>
+					<control type="edit" format="string"/>
+				</setting>
+				<setting id="nzbget_url" type="string" label="30211" help="30250">
+					<level>0</level>
+					<default>http://localhost:6789</default>
+					<constraints>
+						<allowempty>true</allowempty>
+					</constraints>
+					<control type="edit" format="string">
+						<heading>30211</heading>
+					</control>
+					<dependencies>
+						<dependency type="visible">
+							<or>
+								<condition setting="playback_backend">1</condition>
+								<condition setting="playback_backend">3</condition>
+							</or>
+						</dependency>
+					</dependencies>
+				</setting>
+				<setting id="nzbget_username" type="string" label="30212" help="30251">
+					<level>0</level>
+					<default>nzbget</default>
+					<constraints>
+						<allowempty>true</allowempty>
+					</constraints>
+					<control type="edit" format="string">
+						<heading>30212</heading>
+					</control>
+					<dependencies>
+						<dependency type="visible">
+							<or>
+								<condition setting="playback_backend">1</condition>
+								<condition setting="playback_backend">3</condition>
+							</or>
+						</dependency>
+					</dependencies>
+				</setting>
+				<setting id="nzbget_password" type="string" label="30213" help="30252">
+					<level>0</level>
+					<default></default>
+					<constraints>
+						<allowempty>true</allowempty>
+					</constraints>
+					<control type="edit" format="string">
+						<heading>30213</heading>
+						<hidden>true</hidden>
+					</control>
+					<dependencies>
+						<dependency type="visible">
+							<or>
+								<condition setting="playback_backend">1</condition>
+								<condition setting="playback_backend">3</condition>
+							</or>
+						</dependency>
+					</dependencies>
+				</setting>
+				<setting id="nzbget_category" type="string" label="30214" help="30253">
+					<level>0</level>
+					<default></default>
+					<constraints>
+						<allowempty>true</allowempty>
+					</constraints>
+					<control type="edit" format="string">
+						<heading>30214</heading>
+					</control>
+					<dependencies>
+						<dependency type="visible">
+							<or>
+								<condition setting="playback_backend">1</condition>
+								<condition setting="playback_backend">3</condition>
+							</or>
+						</dependency>
+					</dependencies>
+				</setting>
+				<setting id="action_test_nzbget" type="action" label="30215" help="30254">
+					<level>0</level>
+					<data>RunPlugin(plugin://plugin.video.nzbdav/test_nzbget)</data>
+					<control type="button" format="action">
+						<close>true</close>
+					</control>
+					<dependencies>
+						<dependency type="visible">
+							<or>
+								<condition setting="playback_backend">1</condition>
+								<condition setting="playback_backend">3</condition>
+							</or>
+						</dependency>
+					</dependencies>
+				</setting>
+				<setting id="nzbget_smb_root" type="string" label="30216" help="30255">
+					<level>0</level>
+					<default></default>
+					<constraints>
+						<allowempty>true</allowempty>
+					</constraints>
+					<control type="edit" format="string">
+						<heading>30216</heading>
+					</control>
+					<dependencies>
+						<dependency type="visible">
+							<or>
+								<condition setting="playback_backend">1</condition>
+								<condition setting="playback_backend">3</condition>
+							</or>
+						</dependency>
+					</dependencies>
+				</setting>
+				<setting id="action_test_nzbget_smb" type="action" label="30217" help="30256">
+					<level>0</level>
+					<data>RunPlugin(plugin://plugin.video.nzbdav/test_nzbget_smb)</data>
+					<control type="button" format="action">
+						<close>true</close>
+					</control>
+					<dependencies>
+						<dependency type="visible">
+							<or>
+								<condition setting="playback_backend">1</condition>
+								<condition setting="playback_backend">3</condition>
+							</or>
+						</dependency>
+					</dependencies>
+				</setting>
+				<setting id="rustyget_stream_in_progress" type="boolean" label="30809" help="30810">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend">1</dependency>
+					</dependencies>
+				</setting>
+				<setting id="nzbget_max_backups" type="integer" label="30613" help="30614">
+					<level>0</level>
+					<default>-1</default>
+					<control type="edit" format="integer">
+						<heading>30613</heading>
+					</control>
+					<dependencies>
+						<dependency type="visible">
+							<or>
+								<condition setting="playback_backend">1</condition>
+								<condition setting="playback_backend">3</condition>
+							</or>
+						</dependency>
+					</dependencies>
+				</setting>
+				<setting id="nzbget_backup_switch_migrated" type="boolean">
+					<level>0</level>
+					<default>false</default>
+					<visible>false</visible>
+					<control type="toggle"/>
+				</setting>
+				<setting id="submit_timeout" type="integer" label="30122" help="30337">
+					<level>0</level>
+					<default>300</default>
+					<control type="edit" format="integer">
+						<heading>30122</heading>
+					</control>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend">0</dependency>
+					</dependencies>
+				</setting>
+				<setting id="clear_queue_on_submit" type="integer" label="30197" help="30338">
+					<level>0</level>
+					<default>0</default>
+					<constraints>
+						<options>
+							<option label="30198">0</option>
+							<option label="30199">1</option>
+							<option label="30200">2</option>
+						</options>
+					</constraints>
+					<control type="spinner" format="string"/>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend">0</dependency>
+					</dependencies>
+				</setting>
+				<setting id="stream_auto_retry" type="boolean" label="30074" help="30340">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend" operator="!is">2</dependency>
+					</dependencies>
+				</setting>
+				<setting id="stream_max_retries" type="integer" label="30075" help="30341">
+					<level>0</level>
+					<default>3</default>
+					<control type="edit" format="integer">
+						<heading>30075</heading>
+					</control>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend" operator="!is">2</dependency>
+					</dependencies>
+				</setting>
+				<setting id="stream_retry_delay" type="integer" label="30076" help="30342">
+					<level>0</level>
+					<default>5</default>
+					<control type="edit" format="integer">
+						<heading>30076</heading>
+					</control>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend" operator="!is">2</dependency>
+					</dependencies>
+				</setting>
+				<setting id="fallback_streams_enabled" type="boolean" label="30184" help="30343">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend">0</dependency>
+					</dependencies>
+				</setting>
+				<setting id="fallback_streams_max" type="integer" label="30185" help="30344">
+					<level>0</level>
+					<default>5</default>
+					<control type="edit" format="integer">
+						<heading>30185</heading>
+					</control>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend">0</dependency>
+					</dependencies>
+				</setting>
+				<setting id="fallback_submit_delay" type="integer" label="30205" help="30345">
+					<level>0</level>
+					<default>120</default>
+					<control type="edit" format="integer">
+						<heading>30205</heading>
+					</control>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend">0</dependency>
+					</dependencies>
+				</setting>
+				<setting id="proxy_convert_subs" type="boolean" label="30119" help="30346">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend">0</dependency>
+					</dependencies>
+				</setting>
+				<setting id="force_remux_threshold_mb" type="integer" label="30123" help="30347">
+					<level>0</level>
+					<default>15000</default>
+					<control type="edit" format="integer">
+						<heading>30123</heading>
+					</control>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend">0</dependency>
+					</dependencies>
+				</setting>
+				<setting id="force_remux_mode" type="integer" label="30140" help="30348">
+					<level>0</level>
+					<default>0</default>
+					<constraints>
+						<options>
+							<option label="30152">0</option>
+							<option label="30142">1</option>
+							<option label="30141">2</option>
+						</options>
+					</constraints>
+					<control type="spinner" format="string"/>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend">0</dependency>
+					</dependencies>
+				</setting>
+				<setting id="force_remux_mode_v2_migrated" type="boolean">
+					<level>0</level>
+					<default>false</default>
+					<visible>false</visible>
+					<control type="toggle"/>
+				</setting>
+				<setting id="strict_contract_mode" type="integer" label="30144" help="30349">
+					<level>0</level>
+					<default>1</default>
+					<constraints>
+						<options>
+							<option label="30145">0</option>
+							<option label="30146">1</option>
+							<option label="30147">2</option>
+						</options>
+					</constraints>
+					<control type="spinner" format="string"/>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend">0</dependency>
+					</dependencies>
+				</setting>
+				<setting id="density_breaker_enabled" type="boolean" label="30148" help="30350">
+					<level>0</level>
+					<default>false</default>
+					<control type="toggle"/>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend">0</dependency>
+					</dependencies>
+				</setting>
+				<setting id="zero_fill_budget_enabled" type="boolean" label="30149" help="30351">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend">0</dependency>
+					</dependencies>
+				</setting>
+				<setting id="retry_ladder_enabled" type="boolean" label="30150" help="30352">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend">0</dependency>
+					</dependencies>
+				</setting>
+				<setting id="passthrough_stall_wait" type="integer" label="30206" help="30353">
+					<level>0</level>
+					<default>120</default>
+					<control type="edit" format="integer">
+						<heading>30206</heading>
+					</control>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend">0</dependency>
+					</dependencies>
+				</setting>
+				<setting id="readahead_buffer_mb" type="integer" label="30207" help="30354">
+					<level>0</level>
+					<default>256</default>
+					<control type="edit" format="integer">
+						<heading>30207</heading>
+					</control>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend">0</dependency>
+					</dependencies>
+				</setting>
+				<setting id="send_200_no_range" type="boolean" label="30151" help="30355">
+					<level>0</level>
+					<default>false</default>
+					<control type="toggle"/>
+					<dependencies>
+						<dependency type="visible" setting="playback_backend">0</dependency>
+					</dependencies>
 				</setting>
 			</group>
-			<group id="3" label="30001">
+		</category>
+		<category id="indexers" label="30163" help="30358">
+			<group id="1" label="30001">
 				<setting id="nzbhydra_enabled" type="boolean" label="30125" help="30239">
 					<level>0</level>
 					<default>false</default>
@@ -107,7 +500,7 @@
 					</control>
 				</setting>
 			</group>
-			<group id="4" label="30126">
+			<group id="2" label="30126">
 				<setting id="prowlarr_enabled" type="boolean" label="30127" help="30243">
 					<level>0</level>
 					<default>false</default>
@@ -152,124 +545,14 @@
 					</control>
 				</setting>
 			</group>
-			<group id="5" label="30228">
-				<setting id="tmdb_api_key" type="string" label="30229" help="30248">
-					<level>0</level>
-					<default></default>
-					<constraints>
-						<allowempty>true</allowempty>
-					</constraints>
-					<control type="edit" format="string">
-						<heading>30229</heading>
-						<hidden>true</hidden>
-					</control>
-				</setting>
-			</group>
-		</category>
-		<category id="nzbget" label="30208" help="30357">
-			<group id="1" label="30209">
-				<setting id="nzbget_enabled" type="boolean" label="30210" help="30249">
-					<level>0</level>
-					<default>false</default>
-					<control type="toggle"/>
-				</setting>
-				<setting id="nzbget_url" type="string" label="30211" help="30250">
-					<level>0</level>
-					<default>http://localhost:6789</default>
-					<constraints>
-						<allowempty>true</allowempty>
-					</constraints>
-					<control type="edit" format="string">
-						<heading>30211</heading>
-					</control>
-					<dependencies>
-						<dependency type="visible" setting="nzbget_enabled">true</dependency>
-					</dependencies>
-				</setting>
-				<setting id="nzbget_username" type="string" label="30212" help="30251">
-					<level>0</level>
-					<default>nzbget</default>
-					<constraints>
-						<allowempty>true</allowempty>
-					</constraints>
-					<control type="edit" format="string">
-						<heading>30212</heading>
-					</control>
-					<dependencies>
-						<dependency type="visible" setting="nzbget_enabled">true</dependency>
-					</dependencies>
-				</setting>
-				<setting id="nzbget_password" type="string" label="30213" help="30252">
-					<level>0</level>
-					<default></default>
-					<constraints>
-						<allowempty>true</allowempty>
-					</constraints>
-					<control type="edit" format="string">
-						<heading>30213</heading>
-						<hidden>true</hidden>
-					</control>
-					<dependencies>
-						<dependency type="visible" setting="nzbget_enabled">true</dependency>
-					</dependencies>
-				</setting>
-				<setting id="nzbget_category" type="string" label="30214" help="30253">
-					<level>0</level>
-					<default></default>
-					<constraints>
-						<allowempty>true</allowempty>
-					</constraints>
-					<control type="edit" format="string">
-						<heading>30214</heading>
-					</control>
-					<dependencies>
-						<dependency type="visible" setting="nzbget_enabled">true</dependency>
-					</dependencies>
-				</setting>
-				<setting id="action_test_nzbget" type="action" label="30215" help="30254">
-					<level>0</level>
-					<data>RunPlugin(plugin://plugin.video.nzbdav/test_nzbget)</data>
-					<control type="button" format="action">
-						<close>true</close>
-					</control>
-					<dependencies>
-						<dependency type="visible" setting="nzbget_enabled">true</dependency>
-					</dependencies>
-				</setting>
-				<setting id="nzbget_smb_root" type="string" label="30216" help="30255">
-					<level>0</level>
-					<default></default>
-					<constraints>
-						<allowempty>true</allowempty>
-					</constraints>
-					<control type="edit" format="string">
-						<heading>30216</heading>
-					</control>
-					<dependencies>
-						<dependency type="visible" setting="nzbget_enabled">true</dependency>
-					</dependencies>
-				</setting>
-				<setting id="action_test_nzbget_smb" type="action" label="30217" help="30256">
-					<level>0</level>
-					<data>RunPlugin(plugin://plugin.video.nzbdav/test_nzbget_smb)</data>
-					<control type="button" format="action">
-						<close>true</close>
-					</control>
-					<dependencies>
-						<dependency type="visible" setting="nzbget_enabled">true</dependency>
-					</dependencies>
-				</setting>
-			</group>
-		</category>
-		<category id="indexers" label="30163" help="30358">
-			<group id="1" label="30164">
+			<group id="3" label="30164">
 				<setting id="direct_indexers_enabled" type="boolean" label="30165" help="30289">
 					<level>0</level>
 					<default>false</default>
 					<control type="toggle"/>
 				</setting>
 			</group>
-			<group id="2" label="30166">
+			<group id="4" label="30166">
 				<setting id="direct_indexer_nzblife_enabled" type="boolean" label="30174" help="30257">
 					<level>0</level>
 					<default>false</default>
@@ -481,7 +764,7 @@
 					</dependencies>
 				</setting>
 			</group>
-			<group id="3" label="30167">
+			<group id="5" label="30167">
 				<setting id="direct_indexer_custom1_enabled" type="boolean" label="30169" help="30275">
 					<level>0</level>
 					<default>false</default>
@@ -647,6 +930,24 @@
 					</dependencies>
 				</setting>
 			</group>
+			<group id="6" label="30228">
+				<setting id="tmdb_api_key" type="string" label="30229" help="30248">
+					<level>0</level>
+					<default></default>
+					<constraints>
+						<allowempty>true</allowempty>
+					</constraints>
+					<control type="edit" format="string">
+						<heading>30229</heading>
+						<hidden>true</hidden>
+					</control>
+				</setting>
+				<setting id="next_episode_premiere_guard" type="boolean" label="30373" help="30374">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+			</group>
 		</category>
 		<category id="player_installation" label="30010" help="30359">
 			<group id="1">
@@ -668,7 +969,17 @@
 		</category>
 		<category id="quality_filters" label="30012" help="30360">
 			<group id="1" label="30013">
+				<setting id="filter_4320p" type="boolean" label="30405" help="30500">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
 				<setting id="filter_2160p" type="boolean" label="30014" help="30293">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_1440p" type="boolean" label="30406" help="30501">
 					<level>0</level>
 					<default>true</default>
 					<control type="toggle"/>
@@ -683,7 +994,32 @@
 					<default>true</default>
 					<control type="toggle"/>
 				</setting>
+				<setting id="filter_576p" type="boolean" label="30407" help="30502">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_540p" type="boolean" label="30408" help="30503">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
 				<setting id="filter_480p" type="boolean" label="30017" help="30296">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_360p" type="boolean" label="30409" help="30504">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_240p" type="boolean" label="30410" help="30505">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_unknown_resolution" type="boolean" label="30411" help="30574">
 					<level>0</level>
 					<default>true</default>
 					<control type="toggle"/>
@@ -715,6 +1051,11 @@
 					<default>true</default>
 					<control type="toggle"/>
 				</setting>
+				<setting id="filter_unknown_hdr" type="boolean" label="30412" help="30575">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
 			</group>
 			<group id="3" label="30024">
 				<setting id="filter_atmos" type="boolean" label="30025" help="30301">
@@ -732,7 +1073,17 @@
 					<default>true</default>
 					<control type="toggle"/>
 				</setting>
+				<setting id="filter_dtshd_hr" type="boolean" label="30413" help="30506">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
 				<setting id="filter_dtsx" type="boolean" label="30028" help="30304">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_dts" type="boolean" label="30414" help="30507">
 					<level>0</level>
 					<default>true</default>
 					<control type="toggle"/>
@@ -748,6 +1099,56 @@
 					<control type="toggle"/>
 				</setting>
 				<setting id="filter_aac" type="boolean" label="30031" help="30307">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_flac" type="boolean" label="30415" help="30508">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_pcm" type="boolean" label="30416" help="30509">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_opus" type="boolean" label="30417" help="30510">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_mp3" type="boolean" label="30418" help="30511">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_alac" type="boolean" label="30419" help="30512">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_vorbis" type="boolean" label="30420" help="30513">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_mp2" type="boolean" label="30421" help="30514">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_wma" type="boolean" label="30422" help="30515">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_ac4" type="boolean" label="30423" help="30516">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_unknown_audio" type="boolean" label="30424" help="30576">
 					<level>0</level>
 					<default>true</default>
 					<control type="toggle"/>
@@ -779,69 +1180,301 @@
 					<default>true</default>
 					<control type="toggle"/>
 				</setting>
+				<setting id="filter_mpeg4" type="boolean" label="30425" help="30517">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_vc1" type="boolean" label="30426" help="30518">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_mpeg1" type="boolean" label="30427" help="30519">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_vp8" type="boolean" label="30428" help="30520">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_wmv" type="boolean" label="30429" help="30521">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_h263" type="boolean" label="30430" help="30522">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_vvc" type="boolean" label="30431" help="30523">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_mjpeg" type="boolean" label="30432" help="30524">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_theora" type="boolean" label="30433" help="30525">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_unknown_codec" type="boolean" label="30434" help="30577">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
 			</group>
-			<group id="5" label="30038">
-				<setting id="filter_english" type="boolean" label="30039" help="30313">
+		</category>
+		<category id="language_filters" label="30038" help="30404">
+			<group id="1">
+				<setting id="filter_arabic" type="boolean" label="30050" help="30526">
 					<level>0</level>
 					<default>true</default>
 					<control type="toggle"/>
 				</setting>
-				<setting id="filter_spanish" type="boolean" label="30040" help="30314">
+				<setting id="filter_bengali" type="boolean" label="30435" help="30527">
 					<level>0</level>
 					<default>true</default>
 					<control type="toggle"/>
 				</setting>
-				<setting id="filter_french" type="boolean" label="30041" help="30315">
+				<setting id="filter_bulgarian" type="boolean" label="30436" help="30528">
 					<level>0</level>
 					<default>true</default>
 					<control type="toggle"/>
 				</setting>
-				<setting id="filter_german" type="boolean" label="30042" help="30316">
+				<setting id="filter_cantonese" type="boolean" label="30437" help="30529">
 					<level>0</level>
 					<default>true</default>
 					<control type="toggle"/>
 				</setting>
-				<setting id="filter_italian" type="boolean" label="30043" help="30317">
+				<setting id="filter_chinese" type="boolean" label="30049" help="30530">
 					<level>0</level>
 					<default>true</default>
 					<control type="toggle"/>
 				</setting>
-				<setting id="filter_portuguese" type="boolean" label="30044" help="30318">
+				<setting id="filter_croatian" type="boolean" label="30438" help="30531">
 					<level>0</level>
 					<default>true</default>
 					<control type="toggle"/>
 				</setting>
-				<setting id="filter_dutch" type="boolean" label="30045" help="30319">
+				<setting id="filter_czech" type="boolean" label="30439" help="30532">
 					<level>0</level>
 					<default>true</default>
 					<control type="toggle"/>
 				</setting>
-				<setting id="filter_russian" type="boolean" label="30046" help="30320">
+				<setting id="filter_danish" type="boolean" label="30440" help="30533">
 					<level>0</level>
 					<default>true</default>
 					<control type="toggle"/>
 				</setting>
-				<setting id="filter_japanese" type="boolean" label="30047" help="30321">
+				<setting id="filter_dutch" type="boolean" label="30045" help="30534">
 					<level>0</level>
 					<default>true</default>
 					<control type="toggle"/>
 				</setting>
-				<setting id="filter_korean" type="boolean" label="30048" help="30322">
+				<setting id="filter_english" type="boolean" label="30039" help="30535">
 					<level>0</level>
 					<default>true</default>
 					<control type="toggle"/>
 				</setting>
-				<setting id="filter_chinese" type="boolean" label="30049" help="30323">
+				<setting id="filter_estonian" type="boolean" label="30441" help="30536">
 					<level>0</level>
 					<default>true</default>
 					<control type="toggle"/>
 				</setting>
-				<setting id="filter_arabic" type="boolean" label="30050" help="30324">
+				<setting id="filter_finnish" type="boolean" label="30442" help="30537">
 					<level>0</level>
 					<default>true</default>
 					<control type="toggle"/>
 				</setting>
-				<setting id="filter_hindi" type="boolean" label="30051" help="30325">
+				<setting id="filter_french" type="boolean" label="30041" help="30538">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_german" type="boolean" label="30042" help="30539">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_greek" type="boolean" label="30443" help="30540">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_gujarati" type="boolean" label="30444" help="30541">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_hebrew" type="boolean" label="30445" help="30542">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_hindi" type="boolean" label="30051" help="30543">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_hungarian" type="boolean" label="30446" help="30544">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_indonesian" type="boolean" label="30447" help="30545">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_italian" type="boolean" label="30043" help="30546">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_japanese" type="boolean" label="30047" help="30547">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_kannada" type="boolean" label="30448" help="30548">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_korean" type="boolean" label="30048" help="30549">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_latvian" type="boolean" label="30449" help="30550">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_lithuanian" type="boolean" label="30450" help="30551">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_malay" type="boolean" label="30451" help="30552">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_malayalam" type="boolean" label="30452" help="30553">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_marathi" type="boolean" label="30453" help="30554">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_norwegian" type="boolean" label="30454" help="30555">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_persian" type="boolean" label="30455" help="30556">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_polish" type="boolean" label="30456" help="30557">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_portuguese" type="boolean" label="30044" help="30558">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_punjabi" type="boolean" label="30457" help="30559">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_romanian" type="boolean" label="30458" help="30560">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_russian" type="boolean" label="30046" help="30561">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_serbian" type="boolean" label="30459" help="30562">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_slovak" type="boolean" label="30460" help="30563">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_slovenian" type="boolean" label="30461" help="30564">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_spanish" type="boolean" label="30040" help="30565">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_swedish" type="boolean" label="30462" help="30566">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_tamil" type="boolean" label="30463" help="30567">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_telugu" type="boolean" label="30464" help="30568">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_thai" type="boolean" label="30465" help="30569">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_turkish" type="boolean" label="30466" help="30570">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_ukrainian" type="boolean" label="30467" help="30571">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_urdu" type="boolean" label="30468" help="30572">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_vietnamese" type="boolean" label="30469" help="30573">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="filter_unknown_language" type="boolean" label="30470" help="30578">
 					<level>0</level>
 					<default>true</default>
 					<control type="toggle"/>
@@ -850,15 +1483,6 @@
 		</category>
 		<category id="keyword_filters" label="30052" help="30361">
 			<group id="1" label="30053">
-				<setting id="filter_release_group" type="string">
-					<level>0</level>
-					<default></default>
-					<constraints>
-						<allowempty>true</allowempty>
-					</constraints>
-					<visible>false</visible>
-					<control type="edit" format="string"/>
-				</setting>
 				<setting id="filter_exclude_release_group" type="string">
 					<level>0</level>
 					<default></default>
@@ -868,11 +1492,34 @@
 					<visible>false</visible>
 					<control type="edit" format="string"/>
 				</setting>
-				<setting id="action_configure_preferred_groups" type="action" label="30054" help="30326">
+				<setting id="filter_remux_tier_1" type="string" label="30471" help="30472">
 					<level>0</level>
-					<data>RunPlugin(plugin://plugin.video.nzbdav/configure_preferred_groups)</data>
-					<control type="button" format="action">
-						<close>true</close>
+					<default>3L,ATELiER,BiZKiT,BLURANiUM,BMF,CiNEPHiLES,FraMeSToR,PiRAMiDHEAD,PmP,WiLDCAT,ZQ</default>
+					<constraints>
+						<allowempty>true</allowempty>
+					</constraints>
+					<control type="edit" format="string">
+						<heading>30471</heading>
+					</control>
+				</setting>
+				<setting id="filter_remux_tier_2" type="string" label="30473" help="30474">
+					<level>0</level>
+					<default>NCmt,playBD,SiCFoI,SURFINBIRD,TEPES</default>
+					<constraints>
+						<allowempty>true</allowempty>
+					</constraints>
+					<control type="edit" format="string">
+						<heading>30473</heading>
+					</control>
+				</setting>
+				<setting id="filter_remux_tier_3" type="string" label="30475" help="30476">
+					<level>0</level>
+					<default>12GaugeShotgun,decibeL,EPSiLON,HiFi,iFT,KRaLiMaRKo,NTb,PTP,SumVision,TOA,TRiToN</default>
+					<constraints>
+						<allowempty>true</allowempty>
+					</constraints>
+					<control type="edit" format="string">
+						<heading>30475</heading>
 					</control>
 				</setting>
 				<setting id="action_configure_excluded_groups" type="action" label="30055" help="30327">
@@ -920,6 +1567,23 @@
 						<heading>30061</heading>
 					</control>
 				</setting>
+				<setting id="filter_hide_ai_upscales" type="boolean" label="30705" help="30706">
+					<level>0</level>
+					<default>false</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="nfo_text_size" type="integer" label="30782" help="30783">
+					<level>0</level>
+					<default>0</default>
+					<constraints>
+						<options>
+							<option label="30784">0</option>
+							<option label="30785">1</option>
+							<option label="30786">2</option>
+						</options>
+					</constraints>
+					<control type="list" format="string"/>
+				</setting>
 			</group>
 		</category>
 		<category id="sorting" label="30062" help="30362">
@@ -938,6 +1602,17 @@
 					</constraints>
 					<control type="spinner" format="string"/>
 				</setting>
+				<setting id="results_view" type="integer" label="30490" help="30491">
+					<level>0</level>
+					<default>0</default>
+					<constraints>
+						<options>
+							<option label="30492">0</option>
+							<option label="30493">1</option>
+						</options>
+					</constraints>
+					<control type="spinner" format="string"/>
+				</setting>
 				<setting id="max_results" type="integer" label="30064" help="30333">
 					<level>0</level>
 					<default>25</default>
@@ -945,11 +1620,25 @@
 						<heading>30064</heading>
 					</control>
 				</setting>
+				<setting id="nfo_audio_releases" type="integer" label="30698" help="30699">
+					<level>1</level>
+					<default>3</default>
+					<control type="edit" format="integer">
+						<heading>30698</heading>
+					</control>
+				</setting>
 			</group>
 			<group id="2" label="30065">
 				<setting id="auto_select_best" type="boolean" label="30066" help="30334">
 					<level>0</level>
 					<default>false</default>
+					<control type="toggle"/>
+				</setting>
+			</group>
+			<group id="3" label="30768">
+				<setting id="search_progress_window" type="boolean" label="30766" help="30767">
+					<level>0</level>
+					<default>true</default>
 					<control type="toggle"/>
 				</setting>
 			</group>
@@ -970,155 +1659,14 @@
 						<heading>30070</heading>
 					</control>
 				</setting>
-				<setting id="submit_timeout" type="integer" label="30122" help="30337">
-					<level>0</level>
-					<default>300</default>
-					<control type="edit" format="integer">
-						<heading>30122</heading>
-					</control>
-				</setting>
-				<setting id="clear_queue_on_submit" type="integer" label="30197" help="30338">
-					<level>0</level>
-					<default>0</default>
-					<constraints>
-						<options>
-							<option label="30198">0</option>
-							<option label="30199">1</option>
-							<option label="30200">2</option>
-						</options>
-					</constraints>
-					<control type="spinner" format="string"/>
-				</setting>
 			</group>
 			<group id="2" label="30071">
-				<setting id="cache_ttl" type="integer" label="30072" help="30339">
+				<setting id="cache_ttl_minutes" type="integer" label="30072" help="30339">
 					<level>0</level>
-					<default>300</default>
+					<default>30</default>
 					<control type="edit" format="integer">
 						<heading>30072</heading>
 					</control>
-				</setting>
-			</group>
-			<group id="3" label="30073">
-				<setting id="stream_auto_retry" type="boolean" label="30074" help="30340">
-					<level>0</level>
-					<default>true</default>
-					<control type="toggle"/>
-				</setting>
-				<setting id="stream_max_retries" type="integer" label="30075" help="30341">
-					<level>0</level>
-					<default>3</default>
-					<control type="edit" format="integer">
-						<heading>30075</heading>
-					</control>
-				</setting>
-				<setting id="stream_retry_delay" type="integer" label="30076" help="30342">
-					<level>0</level>
-					<default>5</default>
-					<control type="edit" format="integer">
-						<heading>30076</heading>
-					</control>
-				</setting>
-			</group>
-			<group id="4" label="30183">
-				<setting id="fallback_streams_enabled" type="boolean" label="30184" help="30343">
-					<level>0</level>
-					<default>true</default>
-					<control type="toggle"/>
-				</setting>
-				<setting id="fallback_streams_max" type="integer" label="30185" help="30344">
-					<level>0</level>
-					<default>5</default>
-					<control type="edit" format="integer">
-						<heading>30185</heading>
-					</control>
-				</setting>
-				<setting id="fallback_submit_delay" type="integer" label="30205" help="30345">
-					<level>0</level>
-					<default>120</default>
-					<control type="edit" format="integer">
-						<heading>30205</heading>
-					</control>
-				</setting>
-			</group>
-			<group id="5" label="30118">
-				<setting id="proxy_convert_subs" type="boolean" label="30119" help="30346">
-					<level>0</level>
-					<default>true</default>
-					<control type="toggle"/>
-				</setting>
-				<setting id="force_remux_threshold_mb" type="integer" label="30123" help="30347">
-					<level>0</level>
-					<default>15000</default>
-					<control type="edit" format="integer">
-						<heading>30123</heading>
-					</control>
-				</setting>
-				<setting id="force_remux_mode" type="integer" label="30140" help="30348">
-					<level>0</level>
-					<default>0</default>
-					<constraints>
-						<options>
-							<option label="30152">0</option>
-							<option label="30142">1</option>
-							<option label="30141">2</option>
-						</options>
-					</constraints>
-					<control type="spinner" format="string"/>
-				</setting>
-				<setting id="force_remux_mode_v2_migrated" type="boolean">
-					<level>0</level>
-					<default>false</default>
-					<visible>false</visible>
-					<control type="toggle"/>
-				</setting>
-			</group>
-			<group id="6" label="30143">
-				<setting id="strict_contract_mode" type="integer" label="30144" help="30349">
-					<level>0</level>
-					<default>1</default>
-					<constraints>
-						<options>
-							<option label="30145">0</option>
-							<option label="30146">1</option>
-							<option label="30147">2</option>
-						</options>
-					</constraints>
-					<control type="spinner" format="string"/>
-				</setting>
-				<setting id="density_breaker_enabled" type="boolean" label="30148" help="30350">
-					<level>0</level>
-					<default>false</default>
-					<control type="toggle"/>
-				</setting>
-				<setting id="zero_fill_budget_enabled" type="boolean" label="30149" help="30351">
-					<level>0</level>
-					<default>true</default>
-					<control type="toggle"/>
-				</setting>
-				<setting id="retry_ladder_enabled" type="boolean" label="30150" help="30352">
-					<level>0</level>
-					<default>true</default>
-					<control type="toggle"/>
-				</setting>
-				<setting id="passthrough_stall_wait" type="integer" label="30206" help="30353">
-					<level>0</level>
-					<default>120</default>
-					<control type="edit" format="integer">
-						<heading>30206</heading>
-					</control>
-				</setting>
-				<setting id="readahead_buffer_mb" type="integer" label="30207" help="30354">
-					<level>0</level>
-					<default>256</default>
-					<control type="edit" format="integer">
-						<heading>30207</heading>
-					</control>
-				</setting>
-				<setting id="send_200_no_range" type="boolean" label="30151" help="30355">
-					<level>0</level>
-					<default>false</default>
-					<control type="toggle"/>
 				</setting>
 				<setting id="cache_warning_shown" type="boolean">
 					<level>0</level>
@@ -1131,15 +1679,6 @@
 					<default>false</default>
 					<visible>false</visible>
 					<control type="toggle"/>
-				</setting>
-				<setting id="webdav_content_root" type="string">
-					<level>0</level>
-					<default></default>
-					<constraints>
-						<allowempty>true</allowempty>
-					</constraints>
-					<visible>false</visible>
-					<control type="edit" format="string"/>
 				</setting>
 			</group>
 		</category>

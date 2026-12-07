@@ -36,9 +36,9 @@ def _open_loading_dialog(title):
     which otherwise looks like a frozen/crashed screen. A background
     ``DialogProgressBG`` (top-right) gives a visible "working" indicator.
 
-    We deliberately do NOT use the modal ``xbmcgui.DialogProgress`` here: on
-    CoreELEC/Arctic Fuse it can native-crash Kodi mid-search (the same reason
-    ``_handle_play`` avoids it — see
+    This function deliberately does NOT use the modal
+    ``xbmcgui.DialogProgress`` here: on CoreELEC/Arctic Fuse it can native-crash
+    Kodi mid-search (the same reason ``_handle_play`` avoids it—see
     ``test_handle_play_does_not_open_modal_progress_before_picker``). Any
     failure creating the dialog is swallowed so a missing indicator can never
     break playback. Returns the dialog handle, or ``None``.
@@ -53,20 +53,46 @@ def _open_loading_dialog(title):
         return None
 
 
-def _update_loading_dialog(dialog, percent, message):
-    """Update the background loading dialog; no-op when it failed to open."""
+def _open_search_progress():
+    """Start showing the search between play and the picker.
+
+    Opens the search progress window, or Kodi's corner indicator when the
+    ``search_progress_window`` setting is off or the window will not open
+    (see ``search_dialog``). Returns the progress session, closed like a
+    loading dialog with ``_close_loading_dialog``; ``None`` when nothing
+    could be set up, which never stops the search.
+    """
     import resources.lib.router as _router
 
-    if dialog is None:
-        return
     try:
-        dialog.update(percent, _router._addon_name(), message)
+        from resources.lib import search_dialog
+
+        setting = _router._get_script_setting(search_dialog.SETTING, "true")
+        return search_dialog.open_progress(
+            _router._addon_name(), detailed=str(setting).strip().lower() != "false"
+        )
     except Exception:  # pylint: disable=broad-except
-        pass
+        return None
+
+
+def _cancelled_on_close(progress):
+    """True when the viewer cancelled, up to the moment the window closed.
+
+    Call it after ``_close_loading_dialog``: a Cancel pressed just before the
+    window closed is only seen then. ``progress`` is a progress session, a
+    plain loading dialog, or ``None``.
+    """
+    import resources.lib.router as _router
+
+    cancelled = getattr(progress, "cancelled", None)
+    if not callable(cancelled) or cancelled() is not True:
+        return False
+    _router._script_play_stage("search cancelled by the viewer")
+    return True
 
 
 def _close_loading_dialog(dialog):
-    """Close the background loading dialog; safe to call more than once."""
+    """Close a loading dialog or progress session; safe to call more than once."""
     if dialog is None:
         return
     try:
@@ -128,7 +154,9 @@ def _get_addon_setting(addon, key, default="", runtime_default=None):
         value = addon.getSetting(key)
     except RuntimeError as exc:
         xbmc.log(
-            "NZB-DAV: setting '{}' unavailable; using default: {}".format(key, exc),
+            (
+                "NeNeTeePee-Stream-Kodi: setting '{}' unavailable; using default: {}"
+            ).format(key, exc),
             xbmc.LOGWARNING,
         )
         return default if runtime_default is None else runtime_default
@@ -142,8 +170,10 @@ def _snapshot_settings_getter(settings_getter, defaults):
             snapshot[key] = settings_getter(key, default)
         except Exception as error:  # pylint: disable=broad-exception-caught
             xbmc.log(
-                "NZB-DAV: setting '{}' unavailable during provider snapshot; "
-                "using default: {}".format(key, error),
+                (
+                    "NeNeTeePee-Stream-Kodi: setting '{}' unavailable "
+                    "during provider snapshot; using default: {}"
+                ).format(key, error),
                 xbmc.LOGWARNING,
             )
             snapshot[key] = default
@@ -194,3 +224,12 @@ def _resolve_episode_tvdb_id(search_type, tvdb, tmdb_id, imdb, settings_getter):
         tvdb = resolved_tvdb
         _router._script_play_stage("resolved tvdbid={}".format(tvdb))
     return tvdb
+
+
+def _resolve_movie_imdb_id(search_type, imdb, tmdb_id, settings_getter):
+    """Use the movie namespace when TMDBHelper supplies only a TMDB ID."""
+    if search_type != "movie" or imdb or not tmdb_id:
+        return imdb
+    from resources.lib.tvdb_resolver import resolve_movie_imdb_id
+
+    return resolve_movie_imdb_id(tmdb_id, settings_getter=settings_getter)

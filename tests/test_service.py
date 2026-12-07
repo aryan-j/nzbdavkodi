@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 nzbdav contributors
 
-"""Tests for the NZB-DAV background service."""
+"""Tests for the NeNeTeePee-Stream-Kodi background service."""
 
 import time
 from unittest.mock import MagicMock, patch
 
 import pytest
+import service as svc
 from service import NzbdavPlayer, PlaybackState, check_cache_warning
 
 
@@ -15,8 +16,8 @@ def test_check_active_reads_window_properties(mock_window):
     """Service picks up stream info from window properties.
 
     All three of nzbdav.active / stream_url / stream_title are cleared
-    after the values are snapshotted onto the player instance — see
-    TODO.md §H.2-L29 for why we don't leave URL/title around after
+    after the values are snapshotted onto the player instance—see
+    TODO.md §H.2-L29 for why the code doesn't leave URL/title around after
     consumption.
     """
     mock_window.getProperty.side_effect = lambda key: {
@@ -42,6 +43,7 @@ def test_check_active_reads_window_properties(mock_window):
         "nzbdav.resume_key",
         "nzbdav.resume_offset",
         "nzbdav.stream_title",
+        "nzbdav.playback_metadata",
     }
 
 
@@ -54,6 +56,90 @@ def test_check_active_ignores_when_not_signaled(mock_window):
     player._check_active()
 
     assert player._state == PlaybackState.IDLE
+
+
+@patch("resources.lib.router_lastepisode.mark_last_episode_started")
+def test_av_start_before_the_tick_still_counts_as_started(mock_mark):
+    player = NzbdavPlayer()
+    player._state = PlaybackState.MONITORING
+    player._stream_url = "/mnt/nas/ep.mkv"
+    player._playback_metadata = {"mediatype": "episode", "season": 2, "episode": 6}
+    with patch.object(
+        player, "isPlayingVideo", return_value=True, create=True
+    ), patch.object(
+        player, "getPlayingFile", return_value="/mnt/nas/ep.mkv", create=True
+    ):
+        player._note_early_av_start()
+    mock_mark.assert_called_once_with(player._playback_metadata)
+    assert player._av_started is True
+
+
+@patch("resources.lib.router_lastepisode.mark_last_episode_started")
+def test_other_playback_at_adoption_is_not_counted_as_started(mock_mark):
+    player = NzbdavPlayer()
+    player._stream_url = "/mnt/nas/ep.mkv"
+    with patch.object(
+        player, "isPlayingVideo", return_value=True, create=True
+    ), patch.object(player, "getPlayingFile", return_value="/other.mkv", create=True):
+        player._note_early_av_start()
+    mock_mark.assert_not_called()
+    assert player._av_started is False
+
+
+@patch("resources.lib.router_lastepisode.mark_last_episode_started")
+@patch("service.xbmc")
+@patch("service._HOME_WINDOW")
+def test_early_av_start_then_silent_stop_is_not_a_never_started_failure(
+    mock_window, mock_xbmc, _mock_mark
+):
+    """onAVStarted lands before the tick adopts the session; hours later the
+    player stops without a stop callback (the box going to sleep). That must
+    not be reported as "playback never started"."""
+    props = {
+        "nzbdav.active": "true",
+        "nzbdav.stream_url": "/mnt/nas/ep.mkv",
+        "nzbdav.stream_title": "ep.mkv",
+    }
+    mock_window.getProperty.side_effect = lambda key: props.get(key, "")
+
+    player = NzbdavPlayer()
+    player.onAVStarted()  # still IDLE: ignored, as in Kodi's real ordering
+    assert player._av_started is False
+    with patch.object(
+        player, "isPlayingVideo", return_value=True, create=True
+    ), patch.object(
+        player, "getPlayingFile", return_value="/mnt/nas/ep.mkv", create=True
+    ):
+        player._check_active()
+    assert player._state == PlaybackState.MONITORING
+    assert player._av_started is True
+
+    props.clear()
+    player._play_time = time.monotonic() - 33179
+    player.isPlaying = lambda: False
+    with patch.object(player, "_report_failure") as mock_report:
+        assert player._handle_startup_grace() is False
+    mock_report.assert_not_called()
+    assert player._state == PlaybackState.MONITORING
+
+
+@patch("resources.lib.router_lastepisode.mark_last_episode_started")
+@patch("service.xbmc")
+def test_startup_grace_latches_a_missed_av_start_while_playing(mock_xbmc, mock_mark):
+    """Past the grace window and still playing our stream with no onAVStarted
+    seen: latch the start instead of keeping the timeout armed."""
+    player = NzbdavPlayer()
+    player._state = PlaybackState.MONITORING
+    player._stream_url = "/mnt/nas/ep.mkv"
+    player._play_time = time.monotonic() - 60
+    player.isPlaying = lambda: True
+    with patch.object(
+        player, "isPlayingVideo", return_value=True, create=True
+    ), patch.object(
+        player, "getPlayingFile", return_value="/mnt/nas/ep.mkv", create=True
+    ):
+        assert player._handle_startup_grace() is False
+    assert player._av_started is True
 
 
 def test_on_av_started_resets_retry_count():
@@ -168,7 +254,7 @@ def test_on_playback_ended_clears_stable_resume_offset(mock_clear_resume):
 
 
 def test_playback_stop_hook_survives_proxy_errors():
-    """A misbehaving proxy must not crash the Kodi player callback —
+    """A misbehaving proxy must not crash the Kodi player callback:
     xbmc.Player callbacks run on Kodi's thread and an uncaught exception
     can destabilize the whole addon service."""
     proxy = MagicMock()
@@ -260,7 +346,7 @@ def test_tick_terminal_error_clears_playing_flag(mock_window):
     """Regression (id 3365909884 follow-up): a terminal ERROR->IDLE transition
     must clear the persistent ``nzbdav.playing`` liveness flag, so the
     plugin-process fallback submit worker observes the dead session and aborts
-    its standby wait instead of submitting backups. Covers the retries-disabled
+    its standby wait instead of submitting backups. Covers the zero-retries
     and max-retries terminal paths."""
     from service import _PROP_PLAYING
 
@@ -309,20 +395,21 @@ def test_tick_skips_retry_when_disabled(mock_window):
     assert player._state == PlaybackState.IDLE
 
 
+@patch("service.threading.Thread")
 @patch("service._notify")
 @patch("service.xbmc")
 @patch("service._HOME_WINDOW")
-def test_tick_notifies_when_playback_never_started(mock_window, mock_xbmc, mock_notify):
-    """tick() emits a non-blocking notification when AV never starts.
+def test_tick_notifies_when_playback_never_started(
+    mock_window, mock_xbmc, mock_notify, mock_thread
+):
+    """tick() reports a never-started stream without blocking the tick.
 
     Threshold is 30 s (raised from 5 s) to give the fmp4 HLS path
     enough headroom for HlsProducer spawn + ffmpeg analyzeduration +
     Kodi demuxer init.
 
-    This used to call ``xbmcgui.Dialog().ok()`` which is modal and
-    blocks the 1 Hz service tick until the user dismisses it. Now uses
-    ``_notify`` (a fire-and-forget toast) so the monitor loop keeps
-    running. TODO.md §H.2-H8."""
+    The failure dialog is modal, so it runs on its own daemon thread;
+    the 1 Hz service tick never waits for the user. TODO.md §H.2-H8."""
     mock_window.getProperty.return_value = ""
 
     player = NzbdavPlayer()
@@ -338,7 +425,12 @@ def test_tick_notifies_when_playback_never_started(mock_window, mock_xbmc, mock_
     player.tick()
 
     assert player._state == PlaybackState.IDLE
-    mock_notify.assert_called_once()
+    mock_notify.assert_not_called()
+    kwargs = mock_thread.call_args.kwargs
+    assert kwargs["target"] is svc._show_player_failure
+    assert kwargs["daemon"] is True
+    assert kwargs["args"][1] == "Shutter.Island.mkv"
+    mock_thread.return_value.start.assert_called_once()
     mock_xbmc.PlayList.return_value.clear.assert_called_once()
 
 
@@ -386,12 +478,12 @@ def test_tick_waits_before_declaring_failure(mock_window):
 
 def test_service_main_loop_absorbs_tick_exceptions():
     """A crash inside ``player.tick()`` used to bubble up to main()'s
-    loop and kill the service, silently breaking every future stream.
+    loop and stop the service, silently breaking every future stream.
     The hardened main() wraps tick() so a single exception just logs
     and the loop keeps spinning."""
     import service
 
-    # monitor.abortRequested returns True on the 3rd call → 2 full loop
+    # monitor.abortRequested returns True on the third call → 2 full loop
     # iterations, each calling player.tick() once.
     mock_monitor = MagicMock()
     mock_monitor.abortRequested.side_effect = [False, False, True]
@@ -454,7 +546,7 @@ def test_service_main_loop_resets_failure_streak_on_good_tick():
         service.main()
 
     log_lines = [c.args[0] for c in mock_log.call_args_list]
-    # Two first-failure ERROR lines — one per streak (since the good
+    # Two first-failure ERROR lines—one per streak (since the good
     # tick between them resets the counter).
     first_failure_lines = [
         line for line in log_lines if "Unhandled exception in player.tick()" in line
@@ -550,7 +642,7 @@ def test_service_logs_when_proxy_restart_fails():
 
 
 def test_stream_proxy_is_alive_returns_false_before_start():
-    """A freshly-constructed StreamProxy without start() called must
+    """A freshly constructed StreamProxy without start() called must
     report is_alive()==False so the service's health check doesn't
     mistake the initial idle state for a crash."""
     from resources.lib.stream_proxy import StreamProxy
@@ -620,7 +712,7 @@ def test_main_noop_cache_warning_does_not_touch_addon(
     # Make the Addon call raise if it gets evaluated
     mock_addon_cls.side_effect = RuntimeError("Eager Addon() call detected")
 
-    # Make the monitor abort immediately to exit the main loop after one tick
+    # Make the monitor request shutdown immediately to exit the main loop after one tick
     mock_monitor = MagicMock()
     mock_monitor.abortRequested.side_effect = [False, True]
     mock_monitor.waitForAbort.return_value = False
@@ -669,8 +761,8 @@ def test_read_settings_clamps_max_retries_high(mock_addon_cls):
 
 @patch("service.xbmcaddon.Addon")
 def test_read_settings_clamps_retry_delay_high(mock_addon_cls):
-    """A 99999-second retry_delay would freeze the monitor for ~28 h —
-    must clamp to the upper bound."""
+    """A 99999-second retry_delay would freeze the monitor for ~28 h.
+    It must clamp to the upper bound."""
     import service as service_mod
 
     mock_addon_cls.return_value = _addon_with_settings(
@@ -697,7 +789,7 @@ def test_read_settings_clamps_negative_values(mock_addon_cls):
         }
     )
     _, max_retries, retry_delay = NzbdavPlayer._read_settings()
-    # max_retries lo bound is 0 (disable retries entirely is valid).
+    # max_retries lo bound is 0 (turning retries off entirely is valid).
     assert max_retries == service_mod._STREAM_MAX_RETRIES_MIN == 0
     # retry_delay lo bound is 1 (smallest poll the tick can honor).
     assert retry_delay == service_mod._STREAM_RETRY_DELAY_MIN == 1
@@ -726,7 +818,7 @@ def test_read_settings_clamp_logs_warning(mock_addon_cls, mock_log):
         {
             "stream_auto_retry": "true",
             "stream_max_retries": "99999",
-            "stream_retry_delay": "1",  # in-range — should NOT log
+            "stream_retry_delay": "1",  # in-range—should NOT log
         }
     )
     NzbdavPlayer._read_settings()
@@ -734,7 +826,83 @@ def test_read_settings_clamp_logs_warning(mock_addon_cls, mock_log):
     assert any(
         "stream_max_retries" in line and "out of range" in line for line in log_lines
     )
-    # retry_delay was in range — no warning for it.
+    # retry_delay was in range—no warning for it.
     assert not any(
         "stream_retry_delay" in line and "out of range" in line for line in log_lines
     )
+
+
+@patch("service._notify")
+@patch("service.xbmcgui")
+def test_show_player_failure_offers_remount_for_down_share(mock_xbmcgui, mock_notify):
+    from resources.lib import playback_diagnostics as diag
+
+    mount = diag.MountConfig("/storage/nas", "systemd", "storage-nas")
+    down = diag.Diagnosis(diag.MOUNT_DOWN, "share down", mount)
+    with patch.object(
+        diag, "recent_kodi_errors", return_value=["open failed"]
+    ), patch.object(diag, "diagnose_file", return_value=down), patch.object(
+        diag, "_remount_supported", return_value=True
+    ), patch.object(
+        diag, "show_failure_dialog", return_value=True
+    ) as show, patch.object(
+        diag, "remount", return_value=(True, "")
+    ) as remount:
+        svc._show_player_failure("Failed", "Movie", "/storage/nas/m.mkv", 1.0)
+
+    text = show.call_args.args[1]
+    assert "Failed" in text and "share down" in text and "open failed" in text
+    assert show.call_args.kwargs["remountable"] is True
+    remount.assert_called_once_with(mount)
+    mock_xbmcgui.Dialog.return_value.ok.assert_called_once()
+    mock_notify.assert_not_called()
+
+
+@patch("service._notify")
+@patch("service.xbmcgui")
+def test_show_player_failure_stays_quiet_during_shutdown(mock_xbmcgui, mock_notify):
+    monitor = svc.xbmc.Monitor.return_value
+    with patch.object(monitor, "abortRequested", return_value=True):
+        svc._show_player_failure("Failed", "Movie", "/storage/nas/m.mkv", 1.0)
+    mock_xbmcgui.Dialog.assert_not_called()
+    mock_notify.assert_not_called()
+
+
+@patch("service._notify")
+def test_show_player_failure_falls_back_to_toast_on_error(mock_notify):
+    from resources.lib import playback_diagnostics as diag
+
+    with patch.object(diag, "recent_kodi_errors", side_effect=RuntimeError("boom")):
+        svc._show_player_failure("Failed", "Movie", "http://127.0.0.1/x", 1.0)
+
+    mock_notify.assert_called_once()
+
+
+@patch("resources.lib.router_lastepisode.mark_last_episode_completed")
+def test_on_playback_ended_reports_the_ended_episodes_identity(mock_mark):
+    """Completion is checked against what actually played, not the latest pick."""
+    player = NzbdavPlayer()
+    player._state = PlaybackState.MONITORING
+    metadata = {
+        "mediatype": "episode",
+        "tvdb": "275274",
+        "tvshowtitle": "Rick and Morty",
+        "season": 2,
+        "episode": 6,
+    }
+    player._playback_metadata = dict(metadata)
+
+    player.onPlayBackEnded()
+
+    mock_mark.assert_called_once_with(metadata)
+
+
+@patch("resources.lib.router_lastepisode.mark_last_episode_completed")
+def test_on_playback_stopped_never_reports_completion(mock_mark):
+    player = NzbdavPlayer()
+    player._state = PlaybackState.MONITORING
+    player._playback_metadata = {"mediatype": "episode", "season": 2, "episode": 6}
+
+    player.onPlayBackStopped()
+
+    mock_mark.assert_not_called()

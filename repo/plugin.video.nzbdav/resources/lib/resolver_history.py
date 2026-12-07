@@ -45,16 +45,17 @@ def _history_context(max_no_video_retries, context, options):
 def _abort_poll_before_fetch(
     iteration, elapsed, download_timeout, dialog, nzo_id, title
 ):
-    """Handle the early-return poll abort conditions."""
+    """Handle the early return poll stop conditions."""
     if iteration > _resolver.MAX_POLL_ITERATIONS:
         _resolver.xbmc.log(
-            "NZB-DAV: Max poll iterations ({}) reached for nzo_id={}".format(
-                _resolver.MAX_POLL_ITERATIONS, nzo_id
-            ),
+            (
+                "NeNeTeePee-Stream-Kodi: Max poll iterations ({}) "
+                "reached for nzo_id={}"
+            ).format(_resolver.MAX_POLL_ITERATIONS, nzo_id),
             _resolver.xbmc.LOGERROR,
         )
-        # _fmt not _string: 30099 is "Download timed out after {} seconds"
-        # — using _string() would render the literal "{}" to the user.
+        # _fmt not _string: 30099 is "Download timed out after {} seconds"—
+        # using _string() would render the literal "{}" to the user.
         _resolver.xbmcgui.Dialog().ok(
             _resolver._addon_name(), _resolver._fmt(30099, int(elapsed))
         )
@@ -63,9 +64,12 @@ def _abort_poll_before_fetch(
 
     if elapsed >= download_timeout:
         _resolver.xbmc.log(
-            "NZB-DAV: Download timed out after {}s for nzo_id={} (title='{}'). "
-            "Check the nzbdav queue for stalled jobs or increase the "
-            "download timeout in addon settings.".format(int(elapsed), nzo_id, title),
+            (
+                "NeNeTeePee-Stream-Kodi: Download timed out after {}s "
+                "for nzo_id={} (title='{}'). Check the nzbdav queue for "
+                "stalled jobs or increase the download timeout in addon "
+                "settings."
+            ).format(int(elapsed), nzo_id, title),
             _resolver.xbmc.LOGERROR,
         )
         _resolver.xbmcgui.Dialog().ok(
@@ -76,7 +80,9 @@ def _abort_poll_before_fetch(
 
     if dialog.iscanceled():
         _resolver.xbmc.log(
-            "NZB-DAV: User cancelled resolve for nzo_id={}".format(nzo_id),
+            ("NeNeTeePee-Stream-Kodi: User cancelled resolve for nzo_id={}").format(
+                nzo_id
+            ),
             _resolver.xbmc.LOGINFO,
         )
         _resolver.cancel_job(nzo_id)
@@ -105,7 +111,7 @@ def _handle_job_status(job_status, nzo_id, dialog, last_status):
 
     if dialog.iscanceled():
         _resolver.xbmc.log(
-            "NZB-DAV: User cancelled job {}".format(nzo_id),
+            "NeNeTeePee-Stream-Kodi: User cancelled job {}".format(nzo_id),
             _resolver.xbmc.LOGINFO,
         )
         _resolver.cancel_job(nzo_id)
@@ -113,7 +119,7 @@ def _handle_job_status(job_status, nzo_id, dialog, last_status):
 
     if status != last_status:
         _resolver.xbmc.log(
-            "NZB-DAV: Job {} status changed: {} -> {}".format(
+            "NeNeTeePee-Stream-Kodi: Job {} status changed: {} -> {}".format(
                 nzo_id, last_status, status
             ),
             _resolver.xbmc.LOGINFO,
@@ -122,7 +128,9 @@ def _handle_job_status(job_status, nzo_id, dialog, last_status):
 
     if status.lower() in ("failed", "deleted"):
         _resolver.xbmc.log(
-            "NZB-DAV: Job {} failed/deleted (status={})".format(nzo_id, status),
+            ("NeNeTeePee-Stream-Kodi: Job {} failed/deleted (status={})").format(
+                nzo_id, status
+            ),
             _resolver.xbmc.LOGERROR,
         )
         _resolver.xbmcgui.Dialog().ok(_resolver._addon_name(), _resolver._string(30100))
@@ -227,7 +235,7 @@ def _advertised_size_bytes(download_size):
         try:
             return max(0, int(float(text)))
         except (TypeError, ValueError, OverflowError):
-            # `inf` / overflowing exponents (e.g. "1e10000") parse as float but
+            # `inf` / overflowing exponents (for example, "1e10000") parse as float but
             # raise OverflowError on int(); treat as unknown (fail OPEN) like
             # every other unparseable size rather than letting it escape the
             # resolver (OverflowError is not in _RESOLVE_RUNTIME_ERRORS).
@@ -267,12 +275,12 @@ def _discovered_video_is_stub(
     stub rather than the real feature/episodes (#282).
 
     nzbdav writes a small placeholder ``.mp4`` when a job starts; the completed
-    WebDAV scan can return it seconds after submit, and streaming it plays ~30s
+    WebDAV scan can return it seconds after submit, and streaming it plays ~30 seconds
     of a stub instead of the feature.
 
     Two-stage, PACK-AGNOSTIC and latency-cheap:
 
-    1. If the PICKED file's own size is already at/above the floor
+    1. If the PICKED file's own size is already at or over the floor
        (``advertised * fraction``) it is plainly the real single feature -- not a
        stub -- so accept WITHOUT any extra network walk (the fast path for the
        common single-movie case).
@@ -283,7 +291,7 @@ def _discovered_video_is_stub(
        episodes sum to ~advertised and pass; a stub-only folder (movie or pack)
        falls far below and is rejected, so the poll loop keeps waiting. This is
        what makes the guard work for packs WITHOUT the old title-based exemption
-       that disabled it for them entirely.
+       that turned it off for them entirely.
     2b. The total clears the floor but may have been lifted over it by a SIBLING
        video while ``video_path`` is still the placeholder (the advertised size
        is the SELECTED result's own size, so one materialised sibling can clear
@@ -313,7 +321,7 @@ def _discovered_video_is_stub(
         picked_size = _webdav.get_video_file_size_hint(video_path)
     except Exception:  # pylint: disable=broad-except
         picked_size = 0
-    # Fast path: a picked file already at/above the floor is plainly the real
+    # Fast path: a picked file already at or over the floor is plainly the real
     # single feature -- accept without the extra folder-total walk (the common
     # single-movie case, where discovery has cached the picked file's size). A
     # SMALL or UNKNOWN picked size falls through to the folder-total walk, which
@@ -333,7 +341,7 @@ def _discovered_video_is_stub(
     except Exception:  # pylint: disable=broad-except
         return False
     # Stage 2b runs BEFORE the incomplete-total fail-open: if the picked file is
-    # a tiny placeholder dwarfed by a real sibling we ALREADY sized, it is the
+    # a tiny placeholder dwarfed by a real sibling ALREADY sized, it is the
     # job-start stub regardless of whether the rest of the folder summed cleanly.
     # So a transient second-PROPFIND glitch, or a sibling missing getcontentlength,
     # can no longer fail-open a KNOWN below-floor stub while a real sibling is
@@ -359,7 +367,7 @@ def _report_history_failed(history, title, modal_failures):
 
     fail_msg = redact_text(history.get("fail_message", "") or "")
     _resolver.xbmc.log(
-        "NZB-DAV: Download failed for nzo_id={} (title='{}'): {}".format(
+        "NeNeTeePee-Stream-Kodi: Download failed for nzo_id={} (title='{}'): {}".format(
             history.get("nzo_id", "unknown"), title, fail_msg or "unknown reason"
         ),
         _resolver.xbmc.LOGERROR,
@@ -378,7 +386,7 @@ def _report_no_video_exhaustion(
     """Log and surface the terminal "no playable video" dialog after retries."""
     if body_unavailable:
         _resolver.xbmc.log(
-            "NZB-DAV: '{}' completed but its mid-file body stayed "
+            "NeNeTeePee-Stream-Kodi: '{}' completed but its mid-file body stayed "
             "unavailable after {} attempts (storage='{}')".format(
                 title, no_video_retries, storage
             ),
@@ -392,7 +400,7 @@ def _report_no_video_exhaustion(
         ).format(webdav_folder)
     else:
         _resolver.xbmc.log(
-            "NZB-DAV: Download completed but no video file found "
+            "NeNeTeePee-Stream-Kodi: Download completed but no video file found "
             "at '{}' after {} attempts (storage='{}')".format(
                 webdav_folder, no_video_retries, storage
             ),
@@ -410,7 +418,7 @@ def _handle_history_result(
 ):
     """Handle history-based completion and failure states.
 
-    Use ``.get(...)`` for ``status`` and ``storage`` instead of bracket
+    Use ``.get()`` for ``status`` and ``storage`` instead of bracket
     access. ``not history`` filters out None and empty dicts, but a
     history row with the keys *omitted* (server bug, partial response)
     would still pass that guard and KeyError on subscript access. The
@@ -482,7 +490,7 @@ def _handle_completed_history(history, title, no_video_retries, context):
         _record_completed_inventory(history, title, storage, context, inventories)
         return True, stream_url, stream_headers, no_video_retries
 
-    # A truthy "unavailable" outcome means the happy-path return above was
+    # A truthy "unavailable" outcome means the happy-path return earlier was
     # skipped *because the body probe rejected a servable file*. Track that so
     # the exhaustion dialog explains the real failure (incomplete articles)
     # instead of misdirecting the user to WebDAV settings.
@@ -570,25 +578,29 @@ def _classify_completed_video(
         webdav_folder, video_path, download_size, settings_getter
     ):
         _resolver.xbmc.log(
-            "NZB-DAV: '{}' discovered video '{}' is far smaller than the "
-            "advertised release size; treating as nzbdav job-start stub and "
-            "awaiting the real download".format(title, video_path),
+            (
+                "NeNeTeePee-Stream-Kodi: '{}' discovered video '{}' is "
+                "far smaller than the advertised release size; treating "
+                "as nzbdav job-start stub and awaiting the real download"
+            ).format(title, video_path),
             _resolver.xbmc.LOGWARNING,
         )
         return "stub", None, None
     if _resolver._completed_stream_body_available(stream_url, stream_headers):
         _resolver.xbmc.log(
-            "NZB-DAV: File available, streaming '{}' via WebDAV".format(video_path),
+            (
+                "NeNeTeePee-Stream-Kodi: File available, streaming '{}' via WebDAV"
+            ).format(video_path),
             _resolver.xbmc.LOGINFO,
         )
         return "available", stream_url, stream_headers
     # nzbdav reports Completed and the container resolves, but the mid-file body
     # is unavailable (missing/unretained articles). Handing this to Kodi plays
-    # an empty stream that EOFs the instant the demuxer reaches the body — the
+    # an empty stream that EOFs the instant the demuxer reaches the body—the
     # missing-articles crash this guard prevents, mirroring the pre-submit
     # _completed_job_stream probe. Caller falls through to the retry budget.
     _resolver.xbmc.log(
-        "NZB-DAV: '{}' is marked Completed but its mid-file body is "
+        "NeNeTeePee-Stream-Kodi: '{}' is marked Completed but its mid-file body is "
         "unavailable; awaiting download instead of streaming".format(title),
         _resolver.xbmc.LOGWARNING,
     )
@@ -612,7 +624,7 @@ def _advance_no_video_retry(
         return True, None, None, no_video_retries
 
     _resolver.xbmc.log(
-        "NZB-DAV: Completed but no video found at '{}', "
+        "NeNeTeePee-Stream-Kodi: Completed but no video found at '{}', "
         "retry {}/{} (storage='{}')...".format(
             webdav_folder,
             no_video_retries,
@@ -628,7 +640,7 @@ def _handle_webdav_error(nzo_id, webdav_error):
     """Handle terminal WebDAV auth failures and retryable server errors."""
     if webdav_error == "auth_failed":
         _resolver.xbmc.log(
-            "NZB-DAV: WebDAV authentication failed for nzo_id={}. "
+            "NeNeTeePee-Stream-Kodi: WebDAV authentication failed for nzo_id={}. "
             "Check WebDAV username and password in addon settings.".format(nzo_id),
             _resolver.xbmc.LOGERROR,
         )
@@ -640,7 +652,7 @@ def _handle_webdav_error(nzo_id, webdav_error):
 
     if webdav_error == "server_error":
         _resolver.xbmc.log(
-            "NZB-DAV: WebDAV server error, will retry on next poll",
+            "NeNeTeePee-Stream-Kodi: WebDAV server error, will retry on next poll",
             _resolver.xbmc.LOGWARNING,
         )
     return False
@@ -653,7 +665,7 @@ def _handle_resolve_exception(label, error, handle=None):
     message = redact_text(str(error))
     _resolver._resolve_stage("handle_resolve_exception {} {}".format(label, message))
     _resolver.xbmc.log(
-        "NZB-DAV: Unexpected error in {}: {}".format(label, message),
+        "NeNeTeePee-Stream-Kodi: Unexpected error in {}: {}".format(label, message),
         _resolver.xbmc.LOGERROR,
     )
     # The error dialog is best-effort UI; if it raises, the handle-based
@@ -664,7 +676,9 @@ def _handle_resolve_exception(label, error, handle=None):
         )
     except (RuntimeError, OSError, TypeError) as dialog_error:
         _resolver.xbmc.log(
-            "NZB-DAV: resolve error dialog failed: {}".format(dialog_error),
+            ("NeNeTeePee-Stream-Kodi: resolve error dialog failed: {}").format(
+                dialog_error
+            ),
             _resolver.xbmc.LOGWARNING,
         )
     if handle is not None:

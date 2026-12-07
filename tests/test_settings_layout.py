@@ -9,9 +9,8 @@ required-creds block reordered behind an optional one) only surfaces
 on a fresh install. These tests pin the load-bearing invariants:
 
     * Required defaults that the first-run UX depends on.
-    * Category ordering inside the Connections panel (Fix #3 — the
-      nzbdav + WebDAV blocks must appear ahead of Hydra/Prowlarr so a
-      top-down user finishes with a working playback backend).
+    * Playback backend fields stay together; search providers belong on
+      Indexers, with NZBHydra2 first.
     * That ``*_enabled`` flags whose paired credentials default empty
       also default ``false`` (Fix #2 — opt-in after credentials).
     * That ``prowlarr_indexer_ids`` precedes its associated
@@ -45,18 +44,6 @@ def _setting_by_id(category, setting_id):
         if child.get("id") == setting_id:
             return child
     return None
-
-
-def _connections_category(root):
-    """The Connections category has label 30000 and is the FIRST category.
-
-    Settings live under <settings version="1"><section><category><group>
-    <setting>...</setting></group></category></section></settings>.
-    """
-    for cat in root.find("section").findall("category"):
-        if cat.get("label") == "30000":
-            return cat
-    raise AssertionError("Connections category (label=30000) not found")
 
 
 def _index_of_setting(category, predicate):
@@ -112,7 +99,7 @@ def test_settings_xml_uses_new_format_with_category_help(settings_root):
 
 def test_webdav_url_default_is_localhost_8080(settings_root):
     """First install must have a discoverable webdav starting point."""
-    cat = _connections_category(settings_root)
+    cat = _category_by_label(settings_root, "30600")
     webdav_url = _setting_by_id(cat, "webdav_url")
     assert webdav_url is not None, "webdav_url setting missing"
     assert webdav_url.findtext("default") == "http://localhost:8080"
@@ -123,8 +110,8 @@ def test_webdav_url_default_is_localhost_8080(settings_root):
 
 def test_nzbhydra_enabled_defaults_false(settings_root):
     """nzbhydra_enabled with empty hydra_api_key would always fail
-    test_hydra on first launch — flipped to opt-in after creds."""
-    cat = _connections_category(settings_root)
+    test_hydra on first launch, so it flipped to opt-in after creds."""
+    cat = _category_by_label(settings_root, "30163")
     hydra = _setting_by_id(cat, "nzbhydra_enabled")
     assert hydra is not None
     assert hydra.findtext("default") == "false"
@@ -136,45 +123,72 @@ def test_nzbhydra_enabled_defaults_false(settings_root):
 def test_prowlarr_enabled_remains_false(settings_root):
     """Confirm the Fix #2 audit conclusion: prowlarr_enabled was already
     correct; this test pins it so a future edit doesn't regress it."""
-    cat = _connections_category(settings_root)
+    cat = _category_by_label(settings_root, "30163")
     prowlarr = _setting_by_id(cat, "prowlarr_enabled")
     assert prowlarr.findtext("default") == "false"
 
 
-# --- Fix #3: Connections category order -----------------------------------
-
-
-def test_connections_category_required_creds_first(settings_root):
-    """nzbdav + WebDAV (required playback backend) must appear BEFORE
-    Hydra / Prowlarr (optional indexers) in the Connections panel.
-    First-run users completing the panel top-down should finish with a
-    working playback backend even if they skip the indexer rows."""
-    cat = _connections_category(settings_root)
-
-    nzbdav_url_idx = _index_of_setting(cat, lambda s: s.get("id") == "nzbdav_url")
-    webdav_url_idx = _index_of_setting(cat, lambda s: s.get("id") == "webdav_url")
-    hydra_url_idx = _index_of_setting(cat, lambda s: s.get("id") == "hydra_url")
-    prowlarr_host_idx = _index_of_setting(cat, lambda s: s.get("id") == "prowlarr_host")
-
-    assert nzbdav_url_idx >= 0
-    assert webdav_url_idx >= 0
-    assert hydra_url_idx >= 0
-    assert prowlarr_host_idx >= 0
-
-    # nzbdav before webdav (logical pairing — nzbdav serves the WebDAV mount).
-    assert nzbdav_url_idx < webdav_url_idx
-    # Both required blocks before either optional indexer.
-    assert webdav_url_idx < hydra_url_idx
-    assert webdav_url_idx < prowlarr_host_idx
-    # Hydra before Prowlarr (preserve the prior Hydra-first convention).
-    assert hydra_url_idx < prowlarr_host_idx
+def test_backend_and_indexer_panels(settings_root):
+    """Keep the backend credentials together and Hydra first among indexers."""
+    categories = _categories(settings_root)
+    assert [cat.get("id") for cat in categories[:2]] == ["backend", "indexers"]
+    assert not {"connection", "nzbget"}.intersection(
+        cat.get("id") for cat in categories
+    )
+    backend = _category_by_label(settings_root, "30600")
+    indexers = _category_by_label(settings_root, "30163")
+    for setting_id, value in (
+        ("nzbdav_url", "0"),
+        ("webdav_url", "0"),
+        ("streamnzb_url", "2"),
+        ("streamnzb_token", "2"),
+    ):
+        setting = _setting_by_id(backend, setting_id)
+        assert setting is not None
+        assert _dependency_for(setting, "visible", "playback_backend").text == value
+        assert _setting_by_id(indexers, setting_id) is None
+    # RustyGet (1) and stock NZBGet (3) share the server settings.
+    for setting_id in (
+        "nzbget_url",
+        "nzbget_username",
+        "nzbget_password",
+        "nzbget_category",
+        "action_test_nzbget",
+        "nzbget_smb_root",
+        "action_test_nzbget_smb",
+        "nzbget_max_backups",
+    ):
+        setting = _setting_by_id(backend, setting_id)
+        assert setting is not None, setting_id
+        conditions = setting.findall("./dependencies/dependency[@type='visible']/or/*")
+        assert [(c.tag, c.get("setting"), c.text) for c in conditions] == [
+            ("condition", "playback_backend", "1"),
+            ("condition", "playback_backend", "3"),
+        ], setting_id
+        assert _setting_by_id(indexers, setting_id) is None
+    backend_group = backend.find("group")
+    stream_live = _setting_by_id(backend_group, "rustyget_stream_in_progress")
+    assert stream_live is not None
+    assert stream_live.get("type") == "boolean"
+    assert stream_live.findtext("default") == "true"
+    live_dep = _dependency_for(stream_live, "visible", "playback_backend")
+    assert live_dep is not None
+    assert live_dep.text == "1" and live_dep.get("operator") is None
+    assert _setting_by_id(indexers, "rustyget_stream_in_progress") is None
+    assert _index_of_setting(backend, lambda s: s.get("id") == "nzbdav_url") < (
+        _index_of_setting(backend, lambda s: s.get("id") == "webdav_url")
+    )
+    assert next(indexers.iter("setting")).get("id") == "nzbhydra_enabled"
+    for setting_id in ("hydra_url", "prowlarr_host", "direct_indexers_enabled"):
+        assert _setting_by_id(backend, setting_id) is None
+        assert _setting_by_id(indexers, setting_id) is not None
 
 
 def test_prowlarr_indexer_ids_precedes_test_action(settings_root):
     """``prowlarr_indexer_ids`` is consumed by the Test Prowlarr action;
     it must appear BEFORE that action in the panel so users finish
     selecting indexers before validating the connection."""
-    cat = _connections_category(settings_root)
+    cat = _category_by_label(settings_root, "30163")
     settings_list = list(cat.iter("setting"))
 
     indexer_ids_idx = next(
@@ -203,27 +217,28 @@ def test_direct_indexer_options_depend_on_master_toggle(settings_root):
     via an `enable` dependency, not `visible`.
 
     Kodi's CGUIDialogSettingsBase only creates GUI controls for a group at
-    dialog-build time if the group contains at least one currently-visible
+    dialog-build time if the group contains at least one currently visible
     setting (CSettingCategory::GetGroups -> ContainsVisibleSettings). The
     "Popular Indexers" / "Custom Newznab Indexers" groups have no setting
     other than these dependents, so when direct_indexers_enabled is off,
-    those groups are entirely hidden and get NO controls built at all —
+    those groups are entirely hidden and get NO controls built at all,
     meaning there is nothing for the live dependency-update mechanism to
     later reveal when the toggle flips (confirmed live on a Kodi 21.3-Omega
     device: toggling stayed stuck until switching category tabs away and
     back forced a rebuild). `enable` sidesteps this because it never hides
-    the setting from ContainsVisibleSettings — the row always renders, just
-    greyed out — and enabled/disabled state DOES update live through the
+    the setting from ContainsVisibleSettings—the row always renders, just
+    greyed out—and on/off state DOES update live through the
     same UpdateSettingControl path regardless of group composition.
     """
     cat = _category_by_label(settings_root, "30163")
-    settings_list = list(cat.iter("setting"))
-    master_idx = _index_of_setting(
-        cat, lambda s: s.get("id") == "direct_indexers_enabled"
-    )
-    assert master_idx >= 0
+    direct_groups = [
+        group
+        for group in cat.findall("group")
+        if group.get("label") in {"30166", "30167"}
+    ]
+    assert len(direct_groups) == 2
 
-    for setting in settings_list[master_idx + 1 :]:
+    for setting in (s for group in direct_groups for s in group.iter("setting")):
         assert (
             _dependency_for(setting, "enable", "direct_indexers_enabled") is not None
         ), "setting {} is not tied to direct_indexers_enabled via enable=".format(
@@ -260,7 +275,7 @@ def test_passthrough_stall_wait_setting_present(settings_root):
 
 
 def test_no_duplicate_setting_ids(settings_root):
-    """Settings with an id attribute should be unique across the file —
+    """Settings with an id attribute should be unique across the file;
     Kodi keys by id, and a dup silently shadows."""
     seen = []
     for setting in settings_root.iter("setting"):
@@ -269,3 +284,68 @@ def test_no_duplicate_setting_ids(settings_root):
             seen.append(sid)
     duplicates = {s for s in seen if seen.count(s) > 1}
     assert not duplicates, "duplicate setting ids: {}".format(sorted(duplicates))
+
+
+# --- Backend-scoped playback options ------------------------------------------
+
+# Only nzbdav playback goes through the stream proxy, so these show only when
+# nzbdav is the backend (playback_backend == 0).
+_NZBDAV_ONLY = (
+    "submit_timeout",
+    "clear_queue_on_submit",
+    "fallback_streams_enabled",
+    "fallback_streams_max",
+    "fallback_submit_delay",
+    "proxy_convert_subs",
+    "force_remux_threshold_mb",
+    "force_remux_mode",
+    "strict_contract_mode",
+    "density_breaker_enabled",
+    "zero_fill_budget_enabled",
+    "retry_ladder_enabled",
+    "passthrough_stall_wait",
+    "readahead_buffer_mb",
+    "send_200_no_range",
+)
+# The service reconnect also monitors NZBGet playback; StreamNZB is unmonitored.
+_NZBDAV_AND_NZBGET = ("stream_auto_retry", "stream_max_retries", "stream_retry_delay")
+
+
+def test_backend_scoped_options_live_in_the_backend_group(settings_root):
+    """Same group as the backend dropdown, so Kodi shows/hides them live.
+
+    A separate group whose settings are all hidden when the dialog opens gets
+    no controls built (see test_direct_indexer_options_depend_on_master_toggle),
+    so switching the backend in-dialog would never reveal it.
+    """
+    backend = _category_by_label(settings_root, "30600")
+    group = backend.find("group")
+    ids = {s.get("id") for s in group.iter("setting")}
+    assert "playback_backend" in ids
+    for setting_id in _NZBDAV_ONLY + _NZBDAV_AND_NZBGET:
+        assert setting_id in ids, setting_id
+
+    for setting_id in _NZBDAV_ONLY:
+        dependency = _dependency_for(
+            _setting_by_id(group, setting_id), "visible", "playback_backend"
+        )
+        assert dependency is not None, setting_id
+        assert dependency.text == "0" and dependency.get("operator") is None
+    for setting_id in _NZBDAV_AND_NZBGET:
+        dependency = _dependency_for(
+            _setting_by_id(group, setting_id), "visible", "playback_backend"
+        )
+        assert dependency is not None, setting_id
+        assert dependency.text == "2" and dependency.get("operator") == "!is"
+
+
+def test_advanced_keeps_only_backend_independent_options(settings_root):
+    advanced = _category_by_label(settings_root, "30067")
+    visible = [
+        s.get("id")
+        for s in advanced.iter("setting")
+        if (s.findtext("visible") or "true") != "false"
+    ]
+    assert visible == ["poll_interval", "download_timeout", "cache_ttl_minutes"]
+    for setting_id in _NZBDAV_ONLY + _NZBDAV_AND_NZBGET:
+        assert _setting_by_id(advanced, setting_id) is None, setting_id

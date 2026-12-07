@@ -20,12 +20,12 @@ class _ProxyServeStallMixin:  # pylint: disable=too-few-public-methods
     def _serve_proxy_stall_wait(self, ctx, st, now):
         """Log the stall and wait one abortable backoff. Verbatim move.
 
-        Returns ``"return"`` on a Kodi abort (client teardown) or ``"continue"``
+        Returns ``"return"`` on a Kodi stop request (client teardown) or ``"continue"``
         to re-read after the backoff elapses.
         """
         _sp.xbmc.log(
             (
-                "NZB-DAV: Established forward stream stalled at "
+                "NeNeTeePee-Stream-Kodi: Established forward stream stalled at "
                 "byte {} (result={}); holding client open and "
                 "re-reading (elapsed={:.0f}s/{}s, "
                 "reason=patient_forward_stall)"
@@ -59,11 +59,11 @@ class _ProxyServeStallMixin:  # pylint: disable=too-few-public-methods
     def _serve_proxy_capfire_step(self, ctx, st):
         """Close cleanly once the bounded-exhaustion cap fires. Verbatim move."""
         # BOUNDED EXHAUSTION (F4) cap-fire: now that the retry ladder
-        # has run AND the progress-reset above has cleared the count on
+        # has run AND the earlier progress reset has cleared the count on
         # any genuine byte, a still-positive fall-through count at the
         # cap means the primary spent its final ladder attempt with no
         # recovery and no validated candidate. Close cleanly with
-        # fallback_exhausted instead of looping — WITHOUT reintroducing
+        # fallback_exhausted instead of looping—WITHOUT reintroducing
         # e3a74a1's immediate hard-close. A recovering primary's count
         # is 0 here (the SM-1 reset fired), so this won't condemn it.
         # Guard: when the final ladder attempt returned a terminal
@@ -80,7 +80,7 @@ class _ProxyServeStallMixin:  # pylint: disable=too-few-public-methods
         ):
             st.terminal_reason = "fallback_exhausted"
             _sp.xbmc.log(
-                "NZB-DAV: Fallback chain exhausted at byte {} "
+                "NeNeTeePee-Stream-Kodi: Fallback chain exhausted at byte {} "
                 "after {} fruitless cutover re-entries with no "
                 "validated source and no primary progress; "
                 "closing cleanly (reason={})".format(
@@ -94,7 +94,7 @@ class _ProxyServeStallMixin:  # pylint: disable=too-few-public-methods
         return None
 
     def _serve_proxy_abort_step(self, ctx, st):
-        """Abort on a terminal client/protocol error result. Verbatim move."""
+        """Stop on a terminal client/protocol error result. Verbatim move."""
         if st.result in (
             _sp._UPSTREAM_RANGE_CLIENT_ERROR,
             _sp._UPSTREAM_RANGE_PROTOCOL_MISMATCH,
@@ -105,7 +105,7 @@ class _ProxyServeStallMixin:  # pylint: disable=too-few-public-methods
                 else "protocol_mismatch"
             )
             _sp.xbmc.log(
-                "NZB-DAV: Aborting pass-through at byte {} "
+                "NeNeTeePee-Stream-Kodi: Aborting pass-through at byte {} "
                 "(result={}, reason={})".format(
                     st.current, st.result, st.terminal_reason
                 ),
@@ -125,7 +125,7 @@ class _ProxyServeStallMixin:  # pylint: disable=too-few-public-methods
                 "no readable probe" if skip is None else "zero-fill budget exceeded"
             )
             _sp.xbmc.log(
-                "NZB-DAV: Zero-fill recovery exhausted at byte {}; "
+                "NeNeTeePee-Stream-Kodi: Zero-fill recovery exhausted at byte {}; "
                 "closing with {} bytes unread ({}, reason={})".format(
                     st.current, remaining, detail, st.terminal_reason
                 ),
@@ -141,7 +141,7 @@ class _ProxyServeStallMixin:  # pylint: disable=too-few-public-methods
         ):
             st.terminal_reason = "density_breaker_tripped"
             _sp.xbmc.log(
-                "NZB-DAV: Recovery density breaker tripped at byte {} "
+                "NeNeTeePee-Stream-Kodi: Recovery density breaker tripped at byte {} "
                 "(result={}, skip={}, ratio={:.2f}, reason={})".format(
                     st.current,
                     st.result,
@@ -153,7 +153,7 @@ class _ProxyServeStallMixin:  # pylint: disable=too-few-public-methods
             )
             try:
                 _sp._notify(
-                    "NZB-DAV",
+                    "NeNeTeePee-Stream-Kodi",
                     "Stream aborted after repeated zero-fill recovery",
                 )
             except (RuntimeError, OSError):
@@ -162,12 +162,22 @@ class _ProxyServeStallMixin:  # pylint: disable=too-few-public-methods
         return False
 
     def _serve_proxy_zerofill_step(self, ctx, st):
-        """Probe forward and zero-fill the unreadable gap. Verbatim move."""
+        """Probe forward, then conceal or zero-fill the unreadable gap.
+
+        MKV/WebM first tries a structural (EBML Void) concealment; when that
+        is unsafe or over budget the legacy literal zero-fill runs unchanged.
+        """
         remaining = st.end - st.current + 1
         skip = self._find_skip_offset(st.active_ctx, st.current, st.end)
+        skip = self._ebml_clip_skip(st, skip)
 
         if self._serve_proxy_recovery_exhausted(st, skip, remaining):
             return "return"
+        if self._ebml_try_conceal(ctx, st, skip):
+            return None
+        if self._ebml_refresh_read_bound(ctx, st):
+            return "continue"
+        skip = self._ebml_clip_skip(st, skip)
         if self._serve_proxy_density_breaker_tripped(st, skip):
             return "return"
         if self._serve_proxy_session_budget_exceeded(ctx, st, skip):
@@ -183,7 +193,7 @@ class _ProxyServeStallMixin:  # pylint: disable=too-few-public-methods
         )
         _sp._maybe_notify_recovery_summary(self.server, ctx)
         _sp.xbmc.log(
-            "NZB-DAV: Zero-filled {} bytes at offset {} to skip bad "
+            "NeNeTeePee-Stream-Kodi: Zero-filled {} bytes at offset {} to skip bad "
             "usenet articles (reason=zero_fill_resume)".format(skip, st.current - skip),
             _sp.xbmc.LOGWARNING,
         )
@@ -209,9 +219,11 @@ class _ProxyServeStallMixin:  # pylint: disable=too-few-public-methods
             if projected_ratio > _sp._SESSION_ZERO_FILL_RATIO_MAX:
                 st.terminal_reason = "session_zero_fill_budget_exceeded"
                 _sp.xbmc.log(
-                    "NZB-DAV: Session zero-fill budget exceeded at byte {} "
-                    "(projected_ratio={:.3f}, skipped={}, recoveries={}, "
-                    "reason={})".format(
+                    (
+                        "NeNeTeePee-Stream-Kodi: Session zero-fill budget "
+                        "exceeded at byte {} (projected_ratio={:.3f}, "
+                        "skipped={}, recoveries={}, reason={})"
+                    ).format(
                         st.current,
                         projected_ratio,
                         projected_zero_fill,
@@ -232,21 +244,21 @@ class _ProxyServeStallMixin:  # pylint: disable=too-few-public-methods
     def _serve_proxy_classify_disconnect(self, st):
         """Classify a BrokenPipe/timeout teardown. Verbatim move of the except."""
         # socket.timeout has TWO causes here:
-        #   1. Kodi stopped reading from us for longer than
-        #      _REMUX_WRITE_TIMEOUT (DB vacuum, decoder stall) — surfaces
-        #      as terminal_reason="client_disconnected".
+        #   1. Kodi stopped reading from the proxy for longer than
+        #      _REMUX_WRITE_TIMEOUT (DB vacuum, decoder stall)—surfaces
+        #      as ``terminal_reason="client_disconnected"``.
         #   2. The throughput watchdog detected upstream-driven trickle
-        #      that Kodi can't keep up with — surfaces as
-        #      terminal_reason="passthrough_stall". The
+        #      that Kodi can't keep up with—surfaces as
+        #      ``terminal_reason="passthrough_stall"``. The
         #      ``passthrough_stall_detected`` ctx flag is set right
-        #      before the raise so we can tell them apart here.
-        # Either way we unwind the handler and let BaseHTTPServer tear
-        # down the socket; Kodi's CCurlFile will reconnect if it still
+        #      before the raise so this code can tell them apart.
+        # Either way the handler unwinds and BaseHTTPServer tears
+        # down the socket; Kodi's CCurlFile reconnects if it still
         # wants bytes.
         if st.active_ctx.get("passthrough_stall_detected"):
             st.terminal_reason = "passthrough_stall"
             _sp.xbmc.log(
-                "NZB-DAV: Pass-through stall at byte {} "
+                "NeNeTeePee-Stream-Kodi: Pass-through stall at byte {} "
                 "(rate={:.0f} B/s over {:.1f}s; threshold={} B/s) — "
                 "closing to force Kodi reconnect (reason={})".format(
                     st.current,
@@ -260,11 +272,11 @@ class _ProxyServeStallMixin:  # pylint: disable=too-few-public-methods
         else:
             st.terminal_reason = "client_disconnected"
             # client_disconnected is Kodi closing a connection (a demuxer
-            # probe/seek abandoning a range, or a normal stop) — a
+            # probe/seek abandoning a range, or a normal stop)—a
             # client-side event, never an upstream error. Log at INFO so
             # routine startup-probe churn doesn't masquerade as warnings.
             _sp.xbmc.log(
-                "NZB-DAV: Pass-through write aborted at byte {} "
+                "NeNeTeePee-Stream-Kodi: Pass-through write aborted at byte {} "
                 "(client stalled or disconnected, reason={})".format(
                     st.current, st.terminal_reason
                 ),
@@ -276,7 +288,7 @@ class _ProxyServeStallMixin:  # pylint: disable=too-few-public-methods
 
         Benign reasons log at INFO; failures at WARNING and blame a pending
         candidate. A candidate switched AWAY from is always failed; a still-
-        pending never-delivered candidate too (the F11 hole) — EXCEPT on
+        pending never-delivered candidate too (the F11 hole)—EXCEPT on
         client_disconnected, which (per 4decdd4) can only arise at the client
         body write AFTER a non-empty read, so the candidate WAS serving bytes.
         """
@@ -292,7 +304,7 @@ class _ProxyServeStallMixin:  # pylint: disable=too-few-public-methods
             _sp._notify_fallback_outcome(st.fallback_pending_candidate, False)
         st.fallback_pending_candidate = None
         _sp.xbmc.log(
-            "NZB-DAV: Pass-through summary reason={} range={}-{} "
+            "NeNeTeePee-Stream-Kodi: Pass-through summary reason={} range={}-{} "
             "streamed={} zero_fill={} recoveries={} "
             "upstream_unreachable={} upstream_notified={} "
             "session_streamed={} session_zero_fill={}".format(
@@ -335,12 +347,15 @@ class _ProxyServeStallMixin:  # pylint: disable=too-few-public-methods
         yet: the long (2, 4, 8) ladder would hold Kodi's initial open silent
         past its first-read patience, so it disconnects at byte 0
         (``streamed=0``). The long ladder is kept for mid-stream rebuffering,
-        where Kodi is already playing and will wait.
+        where Kodi is already playing and waits.
         """
         if ctx.get("upstream_down_notified"):
             _sp.xbmc.log(
-                "NZB-DAV: Retry ladder short-circuited (upstream marked down) "
-                "(reason=retry_ladder_circuit_breaker)",
+                (
+                    "NeNeTeePee-Stream-Kodi: Retry ladder short-circuited "
+                    "(upstream marked down) "
+                    "(reason=retry_ladder_circuit_breaker)"
+                ),
                 _sp.xbmc.LOGINFO,
             )
             return _sp._UPSTREAM_RANGE_UPSTREAM_ERROR, 0, start

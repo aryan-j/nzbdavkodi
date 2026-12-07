@@ -22,6 +22,8 @@ import xbmcaddon
 import xbmcgui
 import xbmcplugin
 
+from resources.lib import playback_context
+
 
 def _search_with_cache(search_type, title, cache_kwargs):
     """Return ``(results, search_error)`` from cache or a provider query.
@@ -32,87 +34,101 @@ def _search_with_cache(search_type, title, cache_kwargs):
     ``_handle_search`` stages. ``search_error`` is non-empty only on a provider
     failure; a clean empty result returns ``([], None)``.
     """
-    from resources.lib.cache import get_cached, set_cached
+    import resources.lib.router as _router
+    from resources.lib.cache import get_cached, keep_parsed, set_cached
 
+    getter = _play_search_getter()
+    providers = _router._provider_cache_tag(getter)
     xbmc.log(
-        "NZB-DAV: Search stage: checking cache for '{}' ({})".format(
+        "NeNeTeePee-Stream-Kodi: Search stage: checking cache for '{}' ({})".format(
             title, search_type
         ),
         xbmc.LOGDEBUG,
     )
-    results = get_cached(search_type, title, **cache_kwargs)
+    results = get_cached(search_type, title, providers=providers, **cache_kwargs)
     if results is not None:
         xbmc.log(
-            "NZB-DAV: Search stage: loaded {} results from cache for '{}'".format(
-                len(results), title
-            ),
+            (
+                "NeNeTeePee-Stream-Kodi: Search stage: loaded {} "
+                "results from cache for '{}'"
+            ).format(len(results), title),
             xbmc.LOGDEBUG,
         )
+        # An entry stored without its rows' parsed details gets them now.
+        keep_parsed(search_type, title, results, providers=providers, **cache_kwargs)
         return results, None
 
-    return _query_and_cache_providers(search_type, title, cache_kwargs, set_cached)
+    return _query_and_cache_providers(
+        search_type, title, cache_kwargs, set_cached, getter, providers
+    )
 
 
-def _query_and_cache_providers(search_type, title, cache_kwargs, set_cached):
+def _nfo_setting_getter():
+    """The add-on's settings, for the NFO reader on the plugin routes."""
+    import resources.lib.router as _router
+
+    addon = xbmcaddon.Addon("plugin.video.nzbdav")
+    return lambda key, default="": _router._get_addon_setting(addon, key, default)
+
+
+def _play_search_getter():
+    """The ``/play`` and ``/search`` provider settings: NZBHydra2 always on."""
+    import resources.lib.router as _router
+
+    addon = xbmcaddon.Addon("plugin.video.nzbdav")
+    return lambda key, default="": (
+        "true"
+        if key == "nzbhydra_enabled"
+        else _router._get_addon_setting(addon, key, default)
+    )
+
+
+def _query_and_cache_providers(  # pylint: disable=too-many-arguments
+    search_type, title, cache_kwargs, set_cached, getter=None, providers=""
+):
     """Query all enabled providers on a cache miss and cache any results.
 
-    Returns ``(results, search_error)``; caches results only on a clean
-    (non-error) non-empty query. Extracted verbatim from ``_search_with_cache``.
+    Returns ``(results, search_error)``; caches results only when the query
+    is non-empty and every provider succeeded, under the ``providers`` set it
+    searched.
     """
     import resources.lib.router as _router
     from resources.lib.search_planner import SearchQuery
 
-    addon = xbmcaddon.Addon("plugin.video.nzbdav")
+    getter = getter or _play_search_getter()
     xbmc.log(
-        "NZB-DAV: Search stage: querying providers for '{}'".format(title),
+        ("NeNeTeePee-Stream-Kodi: Search stage: querying providers for '{}'").format(
+            title
+        ),
         xbmc.LOGDEBUG,
     )
     query = SearchQuery(search_type=search_type, title=title, **cache_kwargs)
+    outcome = {}
     results, search_error = _router._search_all_providers(
-        query,
-        settings_getter=lambda key, default="": (
-            "true"
-            if key == "nzbhydra_enabled"
-            else _router._get_addon_setting(addon, key, default)
-        ),
+        query, settings_getter=getter, outcome=outcome
     )
     if search_error:
         xbmc.log(
-            "NZB-DAV: Search stage: provider error — {}".format(search_error),
+            ("NeNeTeePee-Stream-Kodi: Search stage: provider error — {}").format(
+                search_error
+            ),
             xbmc.LOGWARNING,
         )
         return results, search_error
-    if results:
+    if results and outcome.get("complete", True):
         xbmc.log(
-            "NZB-DAV: Search stage: caching {} results for '{}'".format(
+            "NeNeTeePee-Stream-Kodi: Search stage: caching {} results for '{}'".format(
                 len(results), title
             ),
             xbmc.LOGDEBUG,
         )
-        set_cached(search_type, title, results, **cache_kwargs)
+        # Parsed here so the entry holds each name's details: the next open
+        # of this search skips the parsing.
+        from resources.lib.filter import attach_metadata
+
+        attach_metadata(results)
+        set_cached(search_type, title, results, providers=providers, **cache_kwargs)
     return results, None
-
-
-def _filtered_or_prompt(all_parsed, title, notify):
-    """Resolve the list to display when filtering removed every result.
-
-    With parsed-but-filtered results, prompts to show them unfiltered and
-    returns ``all_parsed`` on yes / ``None`` on no. With nothing parsed,
-    notifies "no results" and returns ``None``. The caller treats ``None`` as
-    "abort and resolve the handle as a failure".
-    """
-    import resources.lib.router as _router
-
-    if all_parsed:
-        choice = xbmcgui.Dialog().yesno(
-            _router._addon_name(),
-            "All {} results were filtered out. Show unfiltered?".format(
-                len(all_parsed)
-            ),
-        )
-        return all_parsed if choice else None
-    notify(_router._addon_name(), _router._fmt(30087, title), 3000)
-    return None
 
 
 def _apply_completed_job_hint(resolver_params, selected, completed_jobs):
@@ -138,7 +154,9 @@ def _play_identity(params, title, season, episode):
     (``_resolve_play_episode_args`` may have backfilled them from InfoLabels or
     an IMDB lookup, so the raw params can be stale for those three).
     """
+    identity = dict(params, title=title, season=season, episode=episode)
     return {
+        "_playback_metadata": playback_context.metadata_from_params(identity),
         "type": params.get("type", "movie"),
         "title": title,
         "year": params.get("year", ""),
@@ -175,7 +193,7 @@ def _attach_episode_context(
 ):
     """Attach canonical episode identity to internal resolver parameters.
 
-    The public plugin URL remains unchanged.  Movies and episode requests whose
+    The public plugin URL remains unchanged. Movies and episode requests whose
     season/episode could not be resolved deliberately carry no exact-selection
     context, preserving the legacy largest/title-hint behavior.
     """
@@ -291,7 +309,7 @@ def _resolve_play_episode_args(params, search_type, title, season, episode, imdb
             title, season, episode
         )
 
-    # If we still have IMDB but no title, look up from IMDB
+    # If an IMDB ID remains but there is no title, look up the title from IMDB
     if search_type == "episode" and imdb and not title:
         looked_up = _router._lookup_episode_info(imdb, params.get("tmdb_id", ""))
         if looked_up:
@@ -317,72 +335,106 @@ def _lookup_search_episode_args(params, search_type, title, season, episode, imd
     return title, season, episode
 
 
-def _available_filtered_rows(filtered, all_parsed, title, notify, pack_result):
-    """Return selectable provider rows, an empty local-pack pool, or ``None``."""
-    if filtered:
-        return filtered
-    if all_parsed or pack_result is None:
-        filtered = _filtered_or_prompt(all_parsed, title, notify)
-    if filtered:
-        return filtered
-    return [] if pack_result is not None else None
+def _prepare_picker_rows(results, title, notify, pack_result, requested_series=None):
+    """Filter provider rows; return the picker's two views plus a total count.
 
+    Returns ``(picker_rows, all_rows, total_count)`` -- ``picker_rows`` is
+    the filtered view (pack row first when present), ``all_rows`` the
+    unfiltered view the picker's show-all toggle reveals (same dict objects
+    plus the filter-rejected ones). Returns ``None`` only when there is
+    truly nothing to show (nothing parsed AND no local pack row):
+    zero-survivor filtering no longer prompts -- the picker opens directly
+    in show-all mode instead.
 
-def _prepare_picker_rows(results, title, notify, pack_result):
-    """Filter provider rows and prepend one exact local-pack row."""
-    from resources.lib.filter import filter_results
+    ``requested_series`` (episode searches only) demotes rows whose
+    PTT-parsed show title is a different series. An episode search matches
+    the phrase anywhere in the release name, so another show's
+    identically titled episode otherwise outranks the requested series and
+    auto-select plays the wrong show.
+    """
+    import resources.lib.router as _router
+    from resources.lib.filter import (
+        filter_results,
+        learn_nfo_audio,
+        prefer_series_rows,
+    )
 
     filtered, all_parsed = filter_results(results)
-    filtered = _available_filtered_rows(
-        filtered, all_parsed, title, notify, pack_result
-    )
-    if filtered is None:
+    if learn_nfo_audio(filtered, _nfo_setting_getter()):
+        # An NFO named audio a release's name leaves out: rank again with it.
+        filtered, all_parsed = filter_results(results)
+    if not filtered and not all_parsed and pack_result is None:
+        notify(_router._addon_name(), _router._fmt(30087, title), 3000)
         return None
+    if requested_series:
+        filtered = prefer_series_rows(filtered, requested_series)
     provider_row_count = len(filtered)
     picker_rows = _prepend_pack(filtered, pack_result)
+    all_rows = _prepend_pack(all_parsed, pack_result)
     total_count = len(results) + len(picker_rows) - provider_row_count
-    return picker_rows, total_count
+    return picker_rows, all_rows, total_count
 
 
 def _handle_play_filter_and_select(
-    handle, results, title, year, notify, identity=None, pack_result=None
+    handle,
+    results,
+    title,
+    year,
+    notify,
+    identity=None,
+    pack_result=None,
+    requested_series=None,
 ):
     """Filter, optionally auto-select, tag, and run the picker for ``_handle_play``.
 
-    Resolves the Kodi handle itself (False on abort / no selection, or via the
+    Resolves the Kodi handle itself (False on cancel / no selection, or via the
     auto-select / picker-selection resolvers). ``identity`` carries the release
-    id fields the NZBGet DupeKey is built from (#372).
+    id fields the NZBGet DupeKey is built from (#372). ``requested_series``
+    demotes wrong-show rows on episode searches (see _prepare_picker_rows).
     """
     import resources.lib.router as _router
 
     xbmc.log(
-        "NZB-DAV: Search stage: filtering {} results for '{}'".format(
+        "NeNeTeePee-Stream-Kodi: Search stage: filtering {} results for '{}'".format(
             len(results), title
         ),
         xbmc.LOGDEBUG,
     )
 
-    prepared = _prepare_picker_rows(results, title, notify, pack_result)
+    prepared = _prepare_picker_rows(
+        results, title, notify, pack_result, requested_series=requested_series
+    )
     if prepared is None:
         xbmcplugin.setResolvedUrl(handle, False, xbmcgui.ListItem())
         return
-    filtered, total_count = prepared
+    filtered, all_rows, total_count = prepared
 
-    # Auto-select best match if enabled
+    # Auto-select best match if enabled (only when something passed filters)
     addon = xbmcaddon.Addon("plugin.video.nzbdav")
-    if _router._get_addon_setting(addon, "auto_select_best", "false").lower() == "true":
+    if (
+        _router._get_addon_setting(addon, "auto_select_best", "false").lower() == "true"
+        and filtered
+    ):
         _handle_play_auto_select(handle, filtered[0], filtered, identity)
         return
 
-    # Tag results already downloaded in the active backend (nzbdav / NZBGet)
-    providers = _provider_rows(filtered)
+    # Tag results already downloaded in the active backend (nzbdav / NZBGet).
+    # The all-rows superset keeps DL tags / completed-reuse valid for rows
+    # revealed by the picker's show-all toggle.
+    providers = _provider_rows(all_rows)
     completed_jobs = _router._tag_available(providers) if providers else None
 
     # Show custom results dialog
+    from resources.lib.cache import current_dropper
     from resources.lib.results_dialog import show_results_dialog
 
     selected = show_results_dialog(
-        filtered, title=title, year=year, total_count=total_count
+        filtered,
+        title=title,
+        year=year,
+        total_count=total_count,
+        all_results=all_rows,
+        drop_cache=current_dropper(),
     )
 
     if selected:
@@ -418,7 +470,10 @@ def _ensure_nzbget_completed_hint(selected, settings_getter=None):
         _router._tag_available_nzbget([selected], settings_getter=settings_getter)
     except Exception as error:  # pylint: disable=broad-except
         xbmc.log(
-            "NZB-DAV: NZBGet completed lookup for auto-select failed: {}".format(error),
+            (
+                "NeNeTeePee-Stream-Kodi: NZBGet completed lookup for "
+                "auto-select failed: {}"
+            ).format(error),
             xbmc.LOGDEBUG,
         )
 
@@ -435,6 +490,9 @@ def _handle_play_auto_select(handle, best, filtered, identity=None):
         "_fallback_candidates": [],
         "_fallback_candidate_loader": _selection_fallback_loader(target, provider_rows),
     }
+    resolver_params["_playback_metadata"] = playback_context.metadata_from_params(
+        identity or {}
+    )
     _attach_episode_context(resolver_params, identity or {})
     _attach_nzbget_dupe(resolver_params, target, provider_rows, identity)
     _ensure_nzbget_completed_hint(target)
@@ -536,17 +594,18 @@ def _content_prefix(identity):
 
 
 def _release_dupe_key(identity, release_title):
-    """Build the NZBGet DupeKey grouping a pick with its same-name backups (#372).
+    """Build the NZBGet DupeKey grouping a pick with its same-release backups (#372).
 
-    The key is scoped to the SELECTED RELEASE (its normalized release name), not
-    just the content: the backups are exact same-name reposts, so keying on the
-    release name groups them while keeping a DIFFERENT release of the same
-    content (a 4K remux vs a prior 1080p encode, or a different episode of a
-    show) under a DIFFERENT key -- so NZBGet never suppresses a later distinct
-    pick as a duplicate of an earlier one. A canonical content id (imdb= /
-    tvdbid=-S-E / themoviedb=, per nzbget.com/documentation/rss/#duplicates) is
-    prefixed for namespacing when available. Returns "" when the release name is
-    unusable (then the pick is a plain single submit).
+    The key is scoped to the SELECTED RELEASE (the pick's normalized release
+    name), not just the content: every backup is submitted under the pick's
+    key, so keying on the release name groups them while keeping a DIFFERENT
+    release of the same content (a 4K remux vs a prior 1080p encode, or a
+    different episode of a show) under a DIFFERENT key -- so NZBGet never
+    suppresses a later distinct pick as a duplicate of an earlier one. A
+    canonical content id (imdb= / tvdbid=-S-E / themoviedb=, per
+    nzbget.com/documentation/rss/#duplicates) is prefixed for namespacing when
+    available. Returns "" when the release name is unusable (then the pick is a
+    plain single submit).
     """
     slug = _key_title_slug(release_title)
     if not slug:
@@ -555,56 +614,126 @@ def _release_dupe_key(identity, release_title):
     return "{}|{}".format(prefix, slug) if prefix else "nzbdav:{}".format(slug)
 
 
-def _is_same_name_backup(result, target, selected_link, seen):
-    """Whether a picker row is a usable same-name backup for the pick (#372).
-
-    Requires a dict row with a link that is neither the pick's nor already
-    collected, and a normalized release name matching the pick's. Split out of
-    ``_same_name_backups`` so the collection loop stays simple.
-    """
-    if not isinstance(result, dict):
+def _is_backup_row(result, selected_link, seen):
+    """Whether a picker row is a dict with a link not yet collected (#372)."""
+    if not isinstance(result, dict) or result.get("_season_pack"):
         return False
     link = result.get("link")
-    if not link or link == selected_link or link in seen:
-        return False
-    return _normalize_release_name(result.get("title")) == target
+    return bool(link) and link != selected_link and link not in seen
 
 
-def _same_name_backups(selected, filtered, max_backups):
-    """The other picker results sharing the pick's release name, deduped/capped."""
+_POST_DETAIL_KEYS = ("usenetdate", "poster", "password")
+
+
+def _backup_row(result):
+    """The fleet row for a picker result (#372).
+
+    Carries the row's post-date and size: each backup is a DIFFERENT upload, a
+    follow-to-backup success is ledger-recorded under the backup's own identity
+    so the picker's repost-guard recognizes it, and the worker's same-listing
+    dedup compares size + post date. The indexer's name goes along so the
+    worker can log which indexer each NZB fetch went to and stop asking one
+    that refuses (``nzbget_fleet_dedup._try_fetch``).
+    """
+    row = {
+        "link": result["link"],
+        "title": result.get("title"),
+        "pubdate": result.get("pubdate"),
+        "size": result.get("size"),
+        "indexer": result.get("indexer") or "",
+    }
+    # The real post time, poster and password flag, where the indexer sent
+    # them: the worker's same-listing check reads them too.
+    for key in _POST_DETAIL_KEYS:
+        if result.get(key):
+            row[key] = result[key]
+    return row
+
+
+def _release_rows(selected, filtered):
+    """The rows of ``filtered`` that are the pick's release.
+
+    The grouping the picker lists and ranks by (``release_index``), so the
+    backups of a pick are the other rows of its picker row. A pick that is
+    a copy of a listed row stands where that row does; one that is not
+    listed at all (a row the filters hid) is grouped ahead of the list.
+    """
+    from resources.lib import release_index
+
+    rows = [row for row in filtered or [] if isinstance(row, dict)]
+    anchor = next((row for row in rows if row is selected), None)
+    if anchor is None:
+        anchor = next(
+            (
+                row
+                for row in rows
+                if row.get("link") == selected.get("link")
+                and row.get("title") == selected.get("title")
+            ),
+            None,
+        )
+    if anchor is None:
+        anchor = selected
+        rows.insert(0, selected)
+    return release_index.build(rows).group_of(anchor)
+
+
+def _same_release_backups(selected, filtered):
+    """The other picker results that are the pick's release, deduped/capped.
+
+    Only the rows the result list groups with the pick (``_release_rows``:
+    the same-release rule, as the picker applies it); exact same-name rows
+    (case/whitespace-normalized) come first, then the other names, each in
+    picker order. Every such row is returned: ``nzbget_max_backups`` caps the
+    LIVE backups in the worker, after same-posting dedup, so a row that
+    collapses as a duplicate never uses up a slot.
+    """
     target = _normalize_release_name(selected.get("title"))
     selected_link = selected.get("link")
-    backups = []
+    if not any(_is_backup_row(row, selected_link, ()) for row in filtered or []):
+        # Nothing else to send: the rows are not grouped (or parsed) for it.
+        return []
+    exact = []
+    similar = []
     seen = set()
-    for result in filtered or []:
-        if not _is_same_name_backup(result, target, selected_link, seen):
+    for result in _release_rows(selected, filtered):
+        if not _is_backup_row(result, selected_link, seen):
             continue
+        if result.get("_size_outlier") and not selected.get("_size_outlier"):
+            # A mislabelled pack or a broken post under the release's name
+            # (see filter._demote_size_outliers) is not a backup of it.
+            continue
+        if _normalize_release_name(result.get("title")) == target:
+            exact.append(result)
+        else:
+            similar.append(result)
         seen.add(result["link"])
-        # Carry the row's post-date: each same-name backup is a DIFFERENT
-        # upload, and a follow-to-backup success is ledger-recorded under the
-        # backup's own identity so the picker's repost-guard recognizes it.
-        backups.append(
-            {
-                "link": result["link"],
-                "title": result.get("title"),
-                "pubdate": result.get("pubdate"),
-            }
-        )
-        if len(backups) >= max_backups:
-            break
-    return backups
+    return [_backup_row(result) for result in exact + similar]
+
+
+def _parse_max_backups(raw):
+    """``nzbget_max_backups`` as an int: -1 unlimited, 0 off, N a cap.
+
+    Blank or unparseable values fall back to the default, unlimited; any
+    negative value means unlimited.
+    """
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return -1
+    return -1 if value < 0 else value
 
 
 def _dupe_max_backups(getter):
     """Settings gate for the duplicate fleet: the configured backup count, or ``None``.
 
-    ``None`` (plain single submit) when the NZBGet backend is off, fallback
-    streams are disabled, or the parsed ``fallback_streams_max`` cap is
-    zero/negative; else exactly what the user configured for "Maximum standby
-    fallback streams" -- no additional code-level ceiling. ``getter`` reads
-    settings on the RunScript/script-play path; ``None`` reads the live Kodi
-    addon settings. Split out of ``_nzbget_dupe_submission_for_selection`` so
-    the submission builder stays simple.
+    ``None`` (plain single submit) when the NZBGet backend is off or
+    ``nzbget_max_backups`` is 0. Otherwise the
+    parsed ``nzbget_max_backups``: -1 (the default) submits every
+    same-release NZB found, a positive value caps the backups. ``getter``
+    reads settings on the RunScript/script-play path; ``None`` reads the live
+    Kodi addon settings. Split out of ``_nzbget_dupe_submission_for_selection``
+    so the submission builder stays simple.
     """
     import resources.lib.router as _router
 
@@ -615,32 +744,22 @@ def _dupe_max_backups(getter):
             return str(getter(key, default) or default)
         return _router._get_addon_setting(addon, key, default)
 
-    nzbget_on = _read("nzbget_enabled", "false").lower() == "true"
-    fallback_on = _read("fallback_streams_enabled", "true").lower() != "false"
-    if not (nzbget_on and fallback_on):
+    from resources.lib.playback_backend import get_backend, is_download_backend
+
+    # Only nzbget_max_backups gates the fleet: fallback_streams_enabled is the
+    # nzbdav proxy's standby-stream switch and doesn't apply to NZBGet.
+    if not is_download_backend(get_backend(_read)):
         return None
-    try:
-        max_backups = int(_read("fallback_streams_max", "5") or 5)
-    except (TypeError, ValueError):
-        max_backups = 5
-    return max_backups if max_backups > 0 else None
+    max_backups = _parse_max_backups(_read("nzbget_max_backups", "-1"))
+    return None if max_backups == 0 else max_backups
 
 
 def _nzbget_dupe_submission_for_selection(selected, filtered, identity, getter=None):
     """Build the NZBGet Smart-Duplicates submission for a pick (#372).
 
-    Returns ``{"key", "pick_score", "backups": [{"link","title","score"}]}`` when
-    the NZBGet backend is on, fallback streams are enabled, a DupeKey is
-    computable, AND there is at least one same-release-name backup on the picker
-    (reposts / mirrors) -- else ``None`` (plain single submit). The pick takes
-    the top DupeScore and the same-name backups strictly-lower descending scores
-    (count-based, so always positive and pick-highest for any fleet size), so
-    NZBGet downloads the pick and parks the rest in history as duplicate backups,
-    failing over on an unrepairable download. Bounded by ``fallback_streams_max``
-    -- the user's own "Maximum standby fallback streams" setting, with no
-    additional code-level ceiling. ``getter`` reads settings on the
-    RunScript/script-play path (``_get_script_setting``); ``None`` reads the live
-    Kodi addon settings. Empty on the nzbdav backend (its own live fallback).
+    Returns ordered same-release backups with a shared key and backup limit.
+    Bulk submission sends no scores; an older server's append fallback assigns
+    scores after its unknown-method response. Empty on the nzbdav backend.
     """
     max_backups = _dupe_max_backups(getter)
     if max_backups is None:
@@ -648,26 +767,10 @@ def _nzbget_dupe_submission_for_selection(selected, filtered, identity, getter=N
     key = _release_dupe_key(identity or {}, selected.get("title"))
     if not key:
         return None
-    backups = _same_name_backups(selected, filtered, max_backups)
+    backups = _same_release_backups(selected, filtered)
     if not backups:
         return None
-    base = _dupe_score_base()
-    # Offsets ride BELOW the base (pick == base, backups descending under it):
-    # any later fleet's pick then strictly outranks every member of an earlier
-    # fleet regardless of their relative sizes -- base+count offsets would let
-    # an old 5-backup pick beat a seconds-later loader-only retry.
-    scored = [dict(b, score=base - 1 - i) for i, b in enumerate(backups)]
-    # Carry the standby cap so the backup worker can bound its loader-widened
-    # extras by the cap's REMAINING slots (same-name backups + extras must not
-    # exceed "Maximum standby fallback streams"), and the score base so the
-    # extras ride below it too.
-    return {
-        "key": key,
-        "pick_score": base,
-        "backups": scored,
-        "max_backups": max_backups,
-        "score_base": base,
-    }
+    return {"key": key, "backups": backups, "max_backups": max_backups}
 
 
 # _dupe_score_base counts seconds from here (2026-01-01 UTC) rather than the
@@ -698,12 +801,12 @@ def _dupe_score_base():
 
 
 def _loader_only_dupe_submission(selected, identity, getter=None):
-    """A Smart-Duplicates submission with NO same-name backups (#372 r4).
+    """A Smart-Duplicates submission with NO same-release picker backups (#372 r4).
 
     NZBHydra collapses same-release mirrors into a single picker row, so
-    ``filtered`` can hold no same-name backup while the fallback loader can
-    still surface the collapsed duplicate uploads. The caller only uses this
-    when that loader EXISTS; the fleet is then loader-extras-only. Same gates
+    ``filtered`` can hold no same-release backup while NZBHydra's retained
+    duplicate uploads still hold the collapsed ones. The caller only uses this
+    when that uploads lookup EXISTS; the fleet is then uploads-only. Same gates
     as ``_nzbget_dupe_submission_for_selection``; returns ``None`` when they
     fail.
     """
@@ -713,27 +816,42 @@ def _loader_only_dupe_submission(selected, identity, getter=None):
     key = _release_dupe_key(identity or {}, selected.get("title"))
     if not key:
         return None
-    base = _dupe_score_base()
-    return {
-        "key": key,
-        "pick_score": base,
-        "backups": [],
-        "max_backups": max_backups,
-        "score_base": base,
-    }
+    return {"key": key, "backups": [], "max_backups": max_backups}
+
+
+def _hydra_uploads_loader(selected):
+    """Deferred read of the pick's original Hydra search snapshot, or ``None``.
+
+    This reuses same-title uploads returned before picker filtering, without
+    searching again. Settings use the pure-XML ``_get_script_setting`` so
+    backup workers never call Kodi's off-thread ``getSetting``.
+    """
+    import resources.lib.router as _router
+
+    if not _router._hydra_duplicate_lookup_enabled(
+        selected, settings_getter=_router._get_script_setting
+    ):
+        return None
+
+    def _load():
+        from resources.lib.router_fallback import _fetch_fallback_extra_uploads
+
+        return _fetch_fallback_extra_uploads(selected, _router._get_script_setting)
+
+    return _load
 
 
 def _attach_nzbget_dupe(resolver_params, selected, filtered, identity):
     """Attach the NZBGet Smart-Duplicates submission, only when there is one.
 
     Keeps nzbdav-path params clean: ``_nzbget_dupe`` is present only in NZBGet
-    mode with a computable DupeKey and at least one same-name backup (#372).
+    mode with a computable DupeKey and at least one backup source (#372). On
+    any other backend it returns before building the backup lookups.
     Reads settings through ``resolver_params["_settings_getter"]`` when present
     (the RunScript/script-play path), else the live Kodi addon settings. Pops any
     inherited ``_nzbget_dupe`` first so a stale value from ``dict(params)`` can't
     survive when this selection yields no submission (bypassing the gate).
     """
-    import resources.lib.router as _router
 
     if isinstance(selected, dict) and selected.get("_season_pack"):
         resolver_params.pop("_nzbget_dupe", None)
@@ -741,25 +859,30 @@ def _attach_nzbget_dupe(resolver_params, selected, filtered, identity):
 
     resolver_params.pop("_nzbget_dupe", None)
     getter = resolver_params.get("_settings_getter")
+    if _dupe_max_backups(getter) is None:
+        # Not the NZBGet backend (or backups are off): no duplicate fleet, so
+        # build none of its lookups and leave the selection untouched.
+        return
     dupe = _nzbget_dupe_submission_for_selection(selected, filtered, identity, getter)
-    # The fallback loader hands the backup worker the same-content /
-    # NZBHydra-deferred duplicate uploads (not just the picker's same-name
-    # rows) as extra, lowest-priority backups (#372 r2). The worker runs it
-    # OFF-THREAD, so build it with the pure-XML _get_script_setting rather than
-    # reusing resolver_params' "_fallback_candidate_loader" -- on the
-    # handle-based /play path that one carries a None getter and would call
-    # xbmcaddon.Addon().getSetting off the main thread (a CoreELEC crash class
-    # the snapshot design exists to avoid).
-    loader = _router._fallback_candidate_loader_for_selection(
-        selected, filtered, settings_getter=_router._get_script_setting
-    )
-    if dupe is None and loader is not None:
-        # NZBHydra collapsed every mirror into this single picker row: no
-        # same-name backups exist, but the loader can still surface the
-        # collapsed duplicate uploads -- submit a loader-only fleet (#372 r4).
+    # No fallback (manifest) loader on the NZBGet backend. It downloaded every
+    # candidate NZB a second time to look for same-content uploads, and the
+    # fleet was only sent once it finished (a median 20 seconds per play on a
+    # real box). Everything it returns must pass ``same_release`` against the
+    # pick in the worker, and every picker row that passes is already a backup
+    # (``_same_release_backups``), so across 652 picks from 132 real searches
+    # the only rows it could have added were the odd-size ones that rule
+    # leaves out on purpose. NZBHydra's retained duplicate uploads, the rows
+    # the picker never showed, still arrive through ``hydra_uploads``.
+    hydra_uploads = _hydra_uploads_loader(selected)
+    if dupe is None and hydra_uploads is not None:
+        # The picker may have removed peers retained in the original search
+        # snapshot. Let the snapshot be checked without another indexer search.
         dupe = _loader_only_dupe_submission(selected, identity, getter)
     if dupe:
-        dupe["loader"] = loader
+        dupe["hydra_uploads"] = hydra_uploads
+        # The pick's listing evidence: the worker never re-submits another
+        # listing of the pick's own posting.
+        dupe["pick"] = _backup_row(selected) if selected.get("link") else None
         resolver_params["_nzbget_dupe"] = dupe
 
 
@@ -777,6 +900,9 @@ def _handle_play_resolve_selection(
         "_fallback_candidates": [],
         "_fallback_candidate_loader": _selection_fallback_loader(target, provider_rows),
     }
+    resolver_params["_playback_metadata"] = playback_context.metadata_from_params(
+        identity or {}
+    )
     _attach_episode_context(resolver_params, identity or {})
     _attach_nzbget_dupe(resolver_params, target, provider_rows, identity)
     _apply_completed_job_hint(resolver_params, target, completed_jobs)
@@ -787,26 +913,36 @@ def _handle_play_resolve_selection(
 
 
 def _handle_search_filter_and_select(
-    handle, params, results, title, year, notify, pack_result=None
+    handle,
+    params,
+    results,
+    title,
+    year,
+    notify,
+    pack_result=None,
+    requested_series=None,
 ):
     """Filter, optionally auto-select, tag, and run the picker for ``_handle_search``.
 
     Always ends the Kodi directory (succeeded=False) so the route never hangs.
-    Extracted verbatim from the tail of ``_handle_search``.
+    Extracted verbatim from the tail of ``_handle_search``. ``requested_series``
+    demotes wrong-show rows on episode searches (see _prepare_picker_rows).
     """
     import resources.lib.router as _router
 
     xbmc.log(
-        "NZB-DAV: Search stage: filtering {} results for '{}'".format(
+        "NeNeTeePee-Stream-Kodi: Search stage: filtering {} results for '{}'".format(
             len(results), title
         ),
         xbmc.LOGDEBUG,
     )
-    prepared = _prepare_picker_rows(results, title, notify, pack_result)
+    prepared = _prepare_picker_rows(
+        results, title, notify, pack_result, requested_series=requested_series
+    )
     if prepared is None:
         xbmcplugin.endOfDirectory(handle, succeeded=False)
         return
-    filtered, total_count = prepared
+    filtered, all_rows, total_count = prepared
 
     # Auto-select best match if enabled
     addon = xbmcaddon.Addon("plugin.video.nzbdav")
@@ -821,22 +957,33 @@ def _handle_search_filter_and_select(
         xbmcplugin.endOfDirectory(handle, succeeded=False)
         return
 
-    _handle_search_tag_and_picker(handle, params, filtered, title, year, total_count)
+    _handle_search_tag_and_picker(
+        handle, params, filtered, all_rows, title, year, total_count
+    )
 
 
-def _handle_search_tag_and_picker(handle, params, filtered, title, year, total_count):
+def _handle_search_tag_and_picker(
+    handle, params, filtered, all_rows, title, year, total_count
+):
     """Tag, run the picker, resolve a selection, and end the directory."""
     import resources.lib.router as _router
 
-    # Tag results already downloaded in the active backend (nzbdav / NZBGet)
-    providers = _provider_rows(filtered)
+    # Tag the all-rows superset so DL tags / completed-reuse stay valid for
+    # rows revealed by the picker's show-all toggle.
+    providers = _provider_rows(all_rows)
     completed_jobs = _router._tag_available(providers) if providers else None
 
     # Show custom results dialog
+    from resources.lib.cache import current_dropper
     from resources.lib.results_dialog import show_results_dialog
 
     selected = show_results_dialog(
-        filtered, title=title, year=year, total_count=total_count
+        filtered,
+        title=title,
+        year=year,
+        total_count=total_count,
+        all_results=all_rows,
+        drop_cache=current_dropper(),
     )
 
     if selected:
@@ -853,6 +1000,9 @@ def _handle_search_auto_select(params, best, filtered):
 
     target, provider_rows = _selection_target(best, filtered)
     resolver_params = dict(params)
+    resolver_params["_playback_metadata"] = playback_context.metadata_from_params(
+        params
+    )
     resolver_params["_fallback_candidates"] = []
     resolver_params["_fallback_candidate_loader"] = _selection_fallback_loader(
         target, provider_rows
@@ -874,6 +1024,9 @@ def _handle_search_resolve_selection(params, selected, filtered, completed_jobs)
 
     target, provider_rows = _selection_target(selected, filtered)
     resolver_params = dict(params)
+    resolver_params["_playback_metadata"] = playback_context.metadata_from_params(
+        params
+    )
     resolver_params["_fallback_candidates"] = []
     resolver_params["_fallback_candidate_loader"] = _selection_fallback_loader(
         target, provider_rows
